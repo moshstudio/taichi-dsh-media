@@ -1,0 +1,5 @@
+- insert:
+    - id: taichi-dsh-media
+      name: taichi-dsh-media
+      config:
+        root: !!js dshHomePath('taichi-dsh-media')
