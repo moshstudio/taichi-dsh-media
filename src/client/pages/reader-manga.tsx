@@ -3,7 +3,7 @@ import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import { api } from '../api.ts'
 import { useLocale } from '../locale-context.tsx'
 import type { Chapter, PrimaryView, Shell, Work } from '../types.ts'
-import { ChapterNav, FadeIn, Fault, StateView } from '../ui.tsx'
+import { ChapterNav, FadeIn, Fault, readerSurfaceClass, StateView } from '../ui.tsx'
 
 export function MangaReader({
   shell,
@@ -85,50 +85,52 @@ export function MangaReader({
 
   return (
     <article ref={articleRef} className="tdm-page tdm-page--manga">
-      {items && items.length > 0 ? (
-        <div className="tdm-manga-pager" aria-live="polite">
-          <span>{t('mangaPage', { current: pageIndex + 1, total: items.length })}</span>
-        </div>
-      ) : null}
-      <h2 className="tdm-section-title" style={{ fontSize: 18 }}>{chapter?.name || work.name}</h2>
-      {error ? <Fault>{error}</Fault> : null}
-      {items === null && !error ? <StateView tone="loading" label={t('mangaLoading')} /> : null}
-      {items && items.length === 0 ? <StateView tone="empty" label={t('mangaEmpty')} /> : null}
-      {items && items.length > 0 ? (
-        <FadeIn>
-          <div className="tdm-manga-flow">
-            {items.map((src, imageIndex) => (
-              broken[imageIndex] ? (
-                <div key={`${src}-${imageIndex}`} className="tdm-manga-fail" data-manga-page={imageIndex}>
-                  <StateView
-                    tone="error"
-                    label={t('mangaImageFailed', { index: imageIndex + 1 })}
-                    layout="inline"
-                  />
-                  <Button variant="outline" size="sm" onClick={() => retry(imageIndex)}>
-                    {t('mangaRetry')}
-                  </Button>
-                </div>
-              ) : (
-                <img
-                  key={`${src}-${retries[imageIndex] || 0}`}
-                  data-manga-page={imageIndex}
-                  alt=""
-                  src={src}
-                  onError={() => setBroken(current => ({ ...current, [imageIndex]: true }))}
-                />
-              )
-            ))}
+      <div className={readerSurfaceClass(shell.settings.readingBackground)}>
+        {items && items.length > 0 ? (
+          <div className="tdm-manga-pager" aria-live="polite">
+            <span>{t('mangaPage', { current: pageIndex + 1, total: items.length })}</span>
           </div>
-          <section className="tdm-chapter-bridge" aria-label={t('mangaNext')}>
-            <p className="tdm-muted">{chapter?.name || work.name}</p>
-            {nextChapter ? <p className="tdm-row__title">{nextChapter.name}</p> : <p className="tdm-muted">{t('mangaEnd')}</p>}
-            {nextChapter ? (
-              <Button variant="primary" onClick={() => shift(1)}>{t('mangaNext')}</Button>
-            ) : null}
-          </section>
-        </FadeIn>
-      ) : null}
+        ) : null}
+        <h2 className="tdm-immerse-title">{chapter?.name || work.name}</h2>
+        {error ? <Fault>{error}</Fault> : null}
+        {items === null && !error ? <StateView tone="loading" label={t('mangaLoading')} /> : null}
+        {items && items.length === 0 ? <StateView tone="empty" label={t('mangaEmpty')} /> : null}
+        {items && items.length > 0 ? (
+          <FadeIn>
+            <div className="tdm-manga-flow">
+              {items.map((src, imageIndex) => (
+                broken[imageIndex] ? (
+                  <div key={`${src}-${imageIndex}`} className="tdm-manga-fail" data-manga-page={imageIndex}>
+                    <StateView
+                      tone="error"
+                      label={t('mangaImageFailed', { index: imageIndex + 1 })}
+                      layout="inline"
+                    />
+                    <Button variant="outline" size="sm" onClick={() => retry(imageIndex)}>
+                      {t('mangaRetry')}
+                    </Button>
+                  </div>
+                ) : (
+                  <img
+                    key={`${src}-${retries[imageIndex] || 0}`}
+                    data-manga-page={imageIndex}
+                    alt=""
+                    src={src}
+                    onError={() => setBroken(current => ({ ...current, [imageIndex]: true }))}
+                  />
+                )
+              ))}
+            </div>
+            <section className="tdm-chapter-bridge" aria-label={t('mangaNext')}>
+              <p className="tdm-muted">{chapter?.name || work.name}</p>
+              {nextChapter ? <p className="tdm-row__title">{nextChapter.name}</p> : <p className="tdm-muted">{t('mangaEnd')}</p>}
+              {nextChapter ? (
+                <Button variant="primary" onClick={() => shift(1)}>{t('mangaNext')}</Button>
+              ) : null}
+            </section>
+          </FadeIn>
+        ) : null}
+      </div>
       <ChapterNav
         index={index}
         total={chapters.length}

@@ -1,5 +1,6 @@
 import React from 'react'
 import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import { api } from './api.ts'
 import { LocaleProvider, useLocale } from './locale-context.tsx'
 import { en } from './locale/en.ts'
@@ -17,14 +18,17 @@ import { VideoPlayer } from './pages/player-video.tsx'
 import { ensureStyles } from './styles.ts'
 import type { Chapter, MediaSettings, PrimaryView, Shell, ViewState, Work } from './types.ts'
 import { TITLE_KEY } from './types.ts'
-import { IconButton, readingBackgroundClass } from './ui.tsx'
+import { IconButton } from './ui.tsx'
 
 const DEFAULT_SETTINGS: MediaSettings = {
   concurrency: 4,
   defaultSearchKind: 'all',
   fontSize: 'medium',
   readingBackground: 'default',
-  playbackRate: 1
+  lineHeight: 'normal',
+  contentWidth: 'regular',
+  playbackRate: 1,
+  testKeyword: '测试'
 }
 
 const NS = 'taichi-dsh-media'
@@ -46,7 +50,7 @@ const REQUIRED_PRIMITIVES = [
   'IconSettingsOutlineRegular',
   'IconChevronLeftOutlineRegular',
   'IconChevronRightOutlineRegular',
-  'IconNewChatOutlineRegular',
+  'IconSparkleRegular',
   'IconLoadingOutlineRegular',
   'IconWarningOutlineRegular',
   'IconArchiveOutlineRegular',
@@ -80,10 +84,50 @@ function navItems(): NavItem[] {
   ]
 }
 
+type WorkbenchWorkspace = {
+  workspaceId: string
+  title?: string
+}
+
+type WorkbenchEntry = {
+  id?: string
+}
+
+type WorkbenchService = {
+  ready?: boolean
+  blocked?: boolean
+  state: {
+    active: string | null
+    sessionBindings: Record<string, string>
+  }
+  run: (promise: Promise<unknown>) => void
+  currentSession: () => string | null | undefined
+  defaultWorkspace: (owner?: string | null) => WorkbenchWorkspace | undefined
+  visibleWorkspaces: (owner?: string | null) => WorkbenchWorkspace[]
+  newSession: (workspaceId?: string) => Promise<unknown>
+  newWorkspaceSession: () => Promise<unknown>
+  subscribe: (listener: () => void) => () => void
+  ctx?: {
+    sessions?: {
+      list: {
+        subscribe: (listener: () => void) => () => void
+        getSnapshot: () => unknown
+      }
+    }
+    workspaces?: {
+      list: {
+        subscribe: (listener: () => void) => () => void
+        getSnapshot: () => { items?: WorkbenchWorkspace[] }
+      }
+    }
+  }
+}
+
 type PanelProps = {
-  service?: unknown
-  entry?: unknown
+  service?: WorkbenchService
+  entry?: WorkbenchEntry
   conversation?: React.ReactNode
+  active?: boolean
 }
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
@@ -99,7 +143,135 @@ function rememberPrimary(visited: Set<PrimaryView>, page: PrimaryView): Set<Prim
   return next
 }
 
-function BusinessPanel({ conversation }: PanelProps) {
+function useWorkbenchSession(service?: WorkbenchService, entry?: WorkbenchEntry) {
+  const subscribe = React.useCallback((listener: () => void) => {
+    if (!service) return () => {}
+    const unsubService = service.subscribe(listener)
+    const unsubSessions = service.ctx?.sessions?.list.subscribe(listener)
+    const unsubWorkspaces = service.ctx?.workspaces?.list.subscribe(listener)
+    return () => {
+      unsubService()
+      unsubSessions?.()
+      unsubWorkspaces?.()
+    }
+  }, [service])
+
+  const getSnapshot = React.useCallback(() => {
+    const owner = entry?.id || service?.state.active || null
+    const sessionId = service?.currentSession() || null
+    const bound = Boolean(owner && sessionId && service?.state.sessionBindings[sessionId] === owner)
+    const workspaces = service?.visibleWorkspaces(owner) || []
+    const defaultId = service?.defaultWorkspace(owner)?.workspaceId || workspaces[0]?.workspaceId || ''
+    return JSON.stringify({
+      owner,
+      sessionId,
+      bound,
+      ready: service?.ready !== false,
+      blocked: service?.blocked === true,
+      defaultId,
+      workspaces: workspaces.map(item => [item.workspaceId, item.title || item.workspaceId])
+    })
+  }, [entry?.id, service])
+
+  const raw = React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+  return React.useMemo(() => {
+    const parsed = JSON.parse(raw) as {
+      owner: string | null
+      sessionId: string | null
+      bound: boolean
+      ready: boolean
+      blocked: boolean
+      defaultId: string
+      workspaces: Array<[string, string]>
+    }
+    return {
+      hasSession: parsed.bound,
+      ready: parsed.ready,
+      blocked: parsed.blocked,
+      defaultWorkspaceId: parsed.defaultId,
+      workspaces: parsed.workspaces.map(([workspaceId, title]) => ({ workspaceId, title }))
+    }
+  }, [raw])
+}
+
+function ConversationStart({
+  service,
+  workspaces,
+  defaultWorkspaceId,
+  disabled
+}: {
+  service: WorkbenchService
+  workspaces: WorkbenchWorkspace[]
+  defaultWorkspaceId: string
+  disabled: boolean
+}) {
+  const { t } = useLocale()
+  const [workspaceId, setWorkspaceId] = React.useState(defaultWorkspaceId)
+  const [busy, setBusy] = React.useState(false)
+  const chosen = workspaces.find(item => item.workspaceId === workspaceId) || workspaces[0]
+
+  React.useEffect(() => {
+    if (!workspaces.some(item => item.workspaceId === workspaceId)) {
+      setWorkspaceId(defaultWorkspaceId || workspaces[0]?.workspaceId || '')
+    }
+  }, [defaultWorkspaceId, workspaceId, workspaces])
+
+  const start = (action: () => Promise<unknown>) => {
+    if (busy || disabled) return
+    setBusy(true)
+    service.run(action().finally(() => setBusy(false)))
+  }
+
+  return (
+    <div className="tdm-conversation-empty">
+      <h2>{t('chatStartTitle')}</h2>
+      <p>{t('chatStartHint')}</p>
+      {chosen ? (
+        <div className="tdm-conversation-empty__workspace">
+          <label htmlFor="tdm-chat-workspace">{t('chatUseWorkspace')}</label>
+          <div className="tdm-conversation-empty__row">
+            <select
+              id="tdm-chat-workspace"
+              aria-label={t('chatUseWorkspace')}
+              value={chosen.workspaceId}
+              disabled={disabled || busy}
+              onChange={event => setWorkspaceId(event.target.value)}
+            >
+              {workspaces.map(item => (
+                <option key={item.workspaceId} value={item.workspaceId}>
+                  {item.title || item.workspaceId}
+                </option>
+              ))}
+            </select>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              disabled={disabled || busy}
+              onClick={() => start(() => service.newSession(chosen.workspaceId))}
+            >
+              {busy ? t('chatStarting') : t('chatStart')}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      <div className="tdm-conversation-empty__new">
+        <p>{chosen ? t('chatNewWorkspaceHint') : t('chatPickWorkspaceHint')}</p>
+        <Button
+          type="button"
+          variant={chosen ? 'outline' : 'primary'}
+          size="sm"
+          disabled={disabled || busy}
+          onClick={() => start(() => service.newWorkspaceSession())}
+        >
+          {busy ? t('chatStarting') : t('chatNewWorkspace')}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+function BusinessPanel({ conversation, service, entry }: PanelProps) {
   const { t } = useLocale()
   const [view, setView] = React.useState<ViewState>({ page: 'library' })
   const [visited, setVisited] = React.useState<Set<PrimaryView>>(() => new Set(['library']))
@@ -108,8 +280,10 @@ function BusinessPanel({ conversation }: PanelProps) {
   const [dataDir, setDataDir] = React.useState('')
   const [showAi, setShowAi] = React.useState(false)
   const [pendingDiscoverId, setPendingDiscoverId] = React.useState<string | null>(null)
+  const [novelChromeOpen, setNovelChromeOpen] = React.useState(false)
   const viewRef = React.useRef(view)
   viewRef.current = view
+  const session = useWorkbenchSession(service, entry)
 
   React.useEffect(() => {
     let cancelled = false
@@ -122,6 +296,10 @@ function BusinessPanel({ conversation }: PanelProps) {
       .catch(() => {})
     return () => { cancelled = true }
   }, [])
+
+  React.useEffect(() => {
+    if (view.page !== 'read-novel') setNovelChromeOpen(false)
+  }, [view.page])
 
   const shell = React.useMemo<Shell>(() => ({
     settings,
@@ -176,27 +354,39 @@ function BusinessPanel({ conversation }: PanelProps) {
     },
     clearPendingDiscover() {
       setPendingDiscoverId(null)
-    }
+    },
+    setNovelChromeOpen
   }), [settings, dataDir, pendingDiscoverId])
 
   const primary = isPrimary(view) ? view.page : null
   const railCurrent = primary ?? (
     view.page === 'catalog' || isReader(view) ? view.from : null
   )
-  const reading = view.page === 'read-novel' || view.page === 'read-manga'
-  const bgClass = reading ? readingBackgroundClass(settings.readingBackground) : ''
+  const immerse = isReader(view)
   const heading = view.page === 'catalog'
     ? view.work.name
-    : isReader(view)
+    : immerse
       ? view.chapters[view.index]?.name || view.work.name
       : t(TITLE_KEY[view.page])
-  const canShowAi = Boolean(conversation)
+  const canShowAi = Boolean(conversation) || Boolean(service)
   const items = navItems()
-  const showCatalog = Boolean(catalogKeep) && (view.page === 'catalog' || isReader(view))
+  const showCatalog = Boolean(catalogKeep) && (view.page === 'catalog' || immerse)
   const catalogActive = view.page === 'catalog'
+  const toolbarClass = [
+    'tdm-toolbar',
+    immerse ? 'tdm-toolbar--immerse' : '',
+    view.page === 'read-novel' || view.page === 'read-manga' || view.page === 'play-audio' || view.page === 'play-video'
+      ? 'tdm-toolbar--immerse-hide-title'
+      : ''
+  ].filter(Boolean).join(' ')
+  const immerseSlot = 'tdm-page-slot tdm-page-slot--immerse'
+  const rootClass = [
+    'tdm-root',
+    view.page === 'read-novel' && !novelChromeOpen ? 'tdm-root--reader-chrome-off' : ''
+  ].filter(Boolean).join(' ')
 
   return (
-    <div className={['tdm-root', bgClass].filter(Boolean).join(' ')}>
+    <div className={rootClass}>
       <nav className="tdm-rail" aria-label={t('navAria')}>
         <div className="tdm-rail__brand">{t('brand')}</div>
         {items.map(item => (
@@ -205,119 +395,136 @@ function BusinessPanel({ conversation }: PanelProps) {
             type="button"
             className="tdm-rail__item"
             aria-current={railCurrent === item.id ? 'page' : undefined}
+            aria-label={t(item.labelKey)}
             onClick={() => shell.go(item.id)}
           >
             <item.Icon size={18} />
-            <span>{t(item.labelKey)}</span>
+            <span className="tdm-rail__item-label">{t(item.labelKey)}</span>
           </button>
         ))}
       </nav>
-      <div className="tdm-main">
-        <div className="tdm-stage">
-          <header className="tdm-toolbar" data-dsh-workbench-toolbar="">
-            {primary === null ? (
+      <div className="tdm-shell">
+        <header className={toolbarClass} data-dsh-workbench-toolbar="">
+          {primary === null ? (
+            <IconButton
+              variant="outline"
+              label={t('back')}
+              icon={<primitives.IconChevronLeftOutlineRegular size={14} />}
+              onClick={() => shell.back()}
+            />
+          ) : null}
+          <h1 className="tdm-toolbar__title">{heading}</h1>
+          <div className="tdm-toolbar__actions">
+            {canShowAi ? (
               <IconButton
-                variant="outline"
-                label={t('back')}
-                icon={<primitives.IconChevronLeftOutlineRegular size={14} />}
-                onClick={() => shell.back()}
+                variant={showAi ? 'primary' : 'outline'}
+                label={showAi ? t('aiAssistHide') : t('aiAssist')}
+                pressed={showAi}
+                icon={<primitives.IconSparkleRegular size={14} />}
+                onClick={() => setShowAi(current => !current)}
               />
             ) : null}
-            <h1 className="tdm-toolbar__title">{heading}</h1>
-            <div className="tdm-toolbar__actions">
-              {canShowAi ? (
-                <IconButton
-                  variant={showAi ? 'primary' : 'outline'}
-                  label={showAi ? t('aiAssistHide') : t('aiAssist')}
-                  pressed={showAi}
-                  icon={<primitives.IconNewChatOutlineRegular size={14} />}
-                  onClick={() => setShowAi(current => !current)}
-                />
+          </div>
+        </header>
+        <div className="tdm-main">
+          <div className="tdm-stage">
+            <div className="tdm-body">
+              {visited.has('library') ? (
+                <div className="tdm-page-slot" hidden={primary !== 'library'}>
+                  <LibraryPage shell={shell} from="library" active={primary === 'library'} />
+                </div>
+              ) : null}
+              {visited.has('search') ? (
+                <div className="tdm-page-slot" hidden={primary !== 'search'}>
+                  <SearchPage shell={shell} from="search" />
+                </div>
+              ) : null}
+              {visited.has('novel') ? (
+                <div className="tdm-page-slot" hidden={primary !== 'novel'}>
+                  <DiscoverPage kind="novel" shell={shell} from="novel" active={primary === 'novel'} />
+                </div>
+              ) : null}
+              {visited.has('manga') ? (
+                <div className="tdm-page-slot" hidden={primary !== 'manga'}>
+                  <DiscoverPage kind="manga" shell={shell} from="manga" active={primary === 'manga'} />
+                </div>
+              ) : null}
+              {visited.has('video') ? (
+                <div className="tdm-page-slot" hidden={primary !== 'video'}>
+                  <DiscoverPage kind="video" shell={shell} from="video" active={primary === 'video'} />
+                </div>
+              ) : null}
+              {visited.has('audio') ? (
+                <div className="tdm-page-slot" hidden={primary !== 'audio'}>
+                  <DiscoverPage kind="audio" shell={shell} from="audio" active={primary === 'audio'} />
+                </div>
+              ) : null}
+              {visited.has('rules') ? (
+                <div className="tdm-page-slot" hidden={primary !== 'rules'}>
+                  <RulesPage shell={shell} active={primary === 'rules'} />
+                </div>
+              ) : null}
+              {visited.has('settings') ? (
+                <div className="tdm-page-slot" hidden={primary !== 'settings'}>
+                  <SettingsPage shell={shell} />
+                </div>
+              ) : null}
+
+              {showCatalog && catalogKeep ? (
+                <div
+                  className="tdm-page-slot"
+                  hidden={!catalogActive}
+                >
+                  <CatalogPage
+                    key={`${catalogKeep.work.sourceId}:${catalogKeep.work.url}`}
+                    shell={shell}
+                    work={catalogKeep.work}
+                    from={catalogKeep.from}
+                    resume={catalogActive ? catalogKeep.resume : false}
+                  />
+                </div>
+              ) : null}
+
+              {view.page === 'read-novel' ? (
+                <div className={immerseSlot}>
+                  <NovelReader shell={shell} work={view.work} chapters={view.chapters} index={view.index} from={view.from} />
+                </div>
+              ) : null}
+              {view.page === 'read-manga' ? (
+                <div className={immerseSlot}>
+                  <MangaReader shell={shell} work={view.work} chapters={view.chapters} index={view.index} from={view.from} />
+                </div>
+              ) : null}
+              {view.page === 'play-video' ? (
+                <div className={immerseSlot}>
+                  <VideoPlayer shell={shell} work={view.work} chapters={view.chapters} index={view.index} from={view.from} />
+                </div>
+              ) : null}
+              {view.page === 'play-audio' ? (
+                <div className={immerseSlot}>
+                  <AudioPlayer shell={shell} work={view.work} chapters={view.chapters} index={view.index} from={view.from} />
+                </div>
               ) : null}
             </div>
-          </header>
-          <div className="tdm-body">
-            {visited.has('library') ? (
-              <div className="tdm-page-slot" hidden={primary !== 'library'}>
-                <LibraryPage shell={shell} from="library" active={primary === 'library'} />
-              </div>
-            ) : null}
-            {visited.has('search') ? (
-              <div className="tdm-page-slot" hidden={primary !== 'search'}>
-                <SearchPage shell={shell} from="search" />
-              </div>
-            ) : null}
-            {visited.has('novel') ? (
-              <div className="tdm-page-slot" hidden={primary !== 'novel'}>
-                <DiscoverPage kind="novel" shell={shell} from="novel" active={primary === 'novel'} />
-              </div>
-            ) : null}
-            {visited.has('manga') ? (
-              <div className="tdm-page-slot" hidden={primary !== 'manga'}>
-                <DiscoverPage kind="manga" shell={shell} from="manga" active={primary === 'manga'} />
-              </div>
-            ) : null}
-            {visited.has('video') ? (
-              <div className="tdm-page-slot" hidden={primary !== 'video'}>
-                <DiscoverPage kind="video" shell={shell} from="video" active={primary === 'video'} />
-              </div>
-            ) : null}
-            {visited.has('audio') ? (
-              <div className="tdm-page-slot" hidden={primary !== 'audio'}>
-                <DiscoverPage kind="audio" shell={shell} from="audio" active={primary === 'audio'} />
-              </div>
-            ) : null}
-            {visited.has('rules') ? (
-              <div className="tdm-page-slot" hidden={primary !== 'rules'}>
-                <RulesPage shell={shell} active={primary === 'rules'} />
-              </div>
-            ) : null}
-            {visited.has('settings') ? (
-              <div className="tdm-page-slot" hidden={primary !== 'settings'}>
-                <SettingsPage shell={shell} />
-              </div>
-            ) : null}
-
-            {showCatalog && catalogKeep ? (
-              <div
-                className="tdm-page-slot"
-                hidden={!catalogActive}
-              >
-                <CatalogPage
-                  key={`${catalogKeep.work.sourceId}:${catalogKeep.work.url}`}
-                  shell={shell}
-                  work={catalogKeep.work}
-                  from={catalogKeep.from}
-                  resume={catalogActive ? catalogKeep.resume : false}
-                />
-              </div>
-            ) : null}
-
-            {view.page === 'read-novel' ? (
-              <div className="tdm-page-slot">
-                <NovelReader shell={shell} work={view.work} chapters={view.chapters} index={view.index} from={view.from} />
-              </div>
-            ) : null}
-            {view.page === 'read-manga' ? (
-              <div className="tdm-page-slot">
-                <MangaReader shell={shell} work={view.work} chapters={view.chapters} index={view.index} from={view.from} />
-              </div>
-            ) : null}
-            {view.page === 'play-video' ? (
-              <div className="tdm-page-slot">
-                <VideoPlayer shell={shell} work={view.work} chapters={view.chapters} index={view.index} from={view.from} />
-              </div>
-            ) : null}
-            {view.page === 'play-audio' ? (
-              <div className="tdm-page-slot">
-                <AudioPlayer shell={shell} work={view.work} chapters={view.chapters} index={view.index} from={view.from} />
-              </div>
-            ) : null}
           </div>
+          {canShowAi ? (
+            <aside
+              className="tdm-conversation"
+              hidden={!showAi}
+              aria-hidden={!showAi}
+            >
+              {session.hasSession || !service ? null : (
+                <ConversationStart
+                  service={service}
+                  workspaces={session.workspaces}
+                  defaultWorkspaceId={session.defaultWorkspaceId}
+                  disabled={!session.ready || session.blocked}
+                />
+              )}
+              {conversation}
+            </aside>
+          ) : null}
         </div>
-        {showAi && conversation ? (
-          <aside className="tdm-conversation">{conversation}</aside>
-        ) : null}
       </div>
     </div>
   )

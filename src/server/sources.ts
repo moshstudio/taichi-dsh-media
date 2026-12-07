@@ -78,29 +78,45 @@ export async function resolveImportText(text: string): Promise<string> {
 export async function importSources(root: string, text: string, options: { kind?: MediaKind | null, confirmed?: boolean }): Promise<ImportOutcome> {
   const existing = await listSources(root)
   const existingIds = new Set(existing.map(source => source.id))
-  const plan = planImport(await resolveImportText(text), { ...options, existingIds })
-  if (plan.ready.length === 0) {
-    return { ...plan, saved: [], updated: 0, sources: existing }
+  const plan = planImport(await resolveImportText(text), {
+    ...options,
+    existingIds,
+    existingSources: existing.map(source => ({ id: source.id, host: source.host, kind: source.kind }))
+  })
+  const ready = dedupeReady(plan.ready)
+  // Hold the whole batch until every item has a kind and scripts are confirmed.
+  if (plan.needsConfirm || plan.needsKind || ready.length === 0) {
+    return { ...plan, ready, saved: [], updated: 0, sources: existing }
   }
 
   const enabledById = new Map(existing.map(source => [source.id, source.enabled]))
   const saved: SourceSummary[] = []
-  for (const prepared of dedupeReady(plan.ready)) {
-    const previous = enabledById.get(prepared.id)
-    const enabled = previous ?? !prepared.browserRequired
-    const summary = summaryFrom(prepared, enabled)
-    await writeRule(root, prepared.id, prepared.rule)
-    saved.push(summary)
-  }
+  const writtenNew: string[] = []
+  try {
+    for (const prepared of ready) {
+      const previous = enabledById.get(prepared.id)
+      const enabled = previous ?? !prepared.browserRequired
+      const summary = summaryFrom(prepared, enabled)
+      const isNew = !existingIds.has(prepared.id)
+      await writeRule(root, prepared.id, prepared.rule)
+      if (isNew) writtenNew.push(prepared.id)
+      saved.push(summary)
+    }
 
-  const savedIds = new Set(saved.map(source => source.id))
-  const sources = [
-    ...existing.filter(source => !savedIds.has(source.id)),
-    ...saved
-  ]
-  await saveSources(root, sources)
-  const updated = saved.filter(source => existingIds.has(source.id)).length
-  return { ...plan, ready: dedupeReady(plan.ready), saved, updated, sources }
+    const savedIds = new Set(saved.map(source => source.id))
+    const sources = [
+      ...existing.filter(source => !savedIds.has(source.id)),
+      ...saved
+    ]
+    await saveSources(root, sources)
+    const updated = saved.filter(source => existingIds.has(source.id)).length
+    return { ...plan, ready, saved, updated, sources }
+  } catch (error) {
+    for (const id of writtenNew) {
+      await unlink(join(root, 'rules', `${id}.json`)).catch(() => {})
+    }
+    throw error
+  }
 }
 
 export async function readStoredRule(root: string, id: string): Promise<{ summary: SourceSummary, rule: Record<string, unknown> }> {

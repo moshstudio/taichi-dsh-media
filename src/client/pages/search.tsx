@@ -86,6 +86,7 @@ export function SearchPage({ shell, from }: { shell: Shell, from: PrimaryView })
         label={t('searchScope')}
         value={scope}
         onChange={setScope}
+        className="tdm-fixed-tabs--compact"
         options={scopeOptions}
       />
 
@@ -102,7 +103,7 @@ export function SearchPage({ shell, from }: { shell: Shell, from: PrimaryView })
           {visible.map(kind => {
             const rows = groups[kind] || []
             return (
-              <div key={kind} id={`tdm-search-scope-${scope}-panel`} style={{ marginBottom: 16 }}>
+              <div key={kind} id={`tdm-search-scope-${scope}-panel`} className="tdm-search-group">
                 <h2 className="tdm-section-title">
                   {t('searchGroupCount', { kind: t(KIND_KEY[kind]), count: rows.length })}
                 </h2>

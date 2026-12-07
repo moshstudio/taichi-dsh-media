@@ -2,6 +2,8 @@ export type MediaKind = 'manga' | 'novel' | 'video' | 'audio'
 export type SearchScope = 'all' | MediaKind
 export type FontSize = 'small' | 'medium' | 'large'
 export type ReadingBackground = 'default' | 'soft' | 'dark'
+export type LineHeight = 'compact' | 'normal' | 'relaxed'
+export type ContentWidth = 'narrow' | 'regular' | 'wide'
 export type PrimaryView = 'library' | 'search' | 'novel' | 'manga' | 'video' | 'audio' | 'rules' | 'settings'
 export type ReaderName = 'read-novel' | 'read-manga' | 'play-video' | 'play-audio'
 
@@ -10,7 +12,10 @@ export interface MediaSettings {
   defaultSearchKind: SearchScope
   fontSize: FontSize
   readingBackground: ReadingBackground
+  lineHeight: LineHeight
+  contentWidth: ContentWidth
   playbackRate: number
+  testKeyword: string
 }
 
 export interface Work {
@@ -78,6 +83,7 @@ export interface Shell {
   go: (page: PrimaryView) => void
   openDiscover: (kind: MediaKind, sourceId: string) => void
   clearPendingDiscover: () => void
+  setNovelChromeOpen: (open: boolean) => void
 }
 
 export const KIND_KEY: Record<MediaKind, string> = {
@@ -107,6 +113,18 @@ export const FONT_PX: Record<FontSize, number> = {
   small: 16,
   medium: 19,
   large: 23
+}
+
+export const LINE_HEIGHT: Record<LineHeight, number> = {
+  compact: 1.6,
+  normal: 1.9,
+  relaxed: 2.3
+}
+
+export const CONTENT_WIDTH: Record<ContentWidth, number> = {
+  narrow: 640,
+  regular: 800,
+  wide: 960
 }
 
 export function readerFor(kind: MediaKind): ReaderName {

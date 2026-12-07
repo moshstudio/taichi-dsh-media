@@ -43,7 +43,25 @@ export interface ChapterRow {
   time: string
 }
 
+export type SourceTestStatus = 'ok' | 'fail' | 'skip'
+
+export type SourceTestStage = 'open' | 'search' | 'discover' | 'none'
+
+export interface SourceTestResult {
+  id: string
+  name: string
+  status: SourceTestStatus
+  method?: 'search' | 'discover'
+  hits?: number
+  message?: string
+  ms: number
+  keyword?: string
+  stage?: SourceTestStage
+  samples?: string[]
+}
+
 const TIMEOUT_MS = 20_000
+const TEST_TIMEOUT_MS = 15_000
 const discoverSessions = new Map<string, { manager: RuleManager, at: number }>()
 
 export async function searchCatalog(root: string, input: { keyword?: unknown, kind?: unknown, concurrency?: unknown, page?: unknown }): Promise<SearchOutcome> {
@@ -93,50 +111,253 @@ export async function searchCatalog(root: string, input: { keyword?: unknown, ki
   return { groups, errors, page, hasMore }
 }
 
+export async function testSources(root: string, input: {
+  ids?: unknown
+  keyword?: unknown
+  concurrency?: unknown
+}): Promise<{ results: SourceTestResult[] }> {
+  if (!Array.isArray(input.ids) || input.ids.some(id => typeof id !== 'string') || input.ids.length === 0) {
+    throw new ImportError('请指定要测试的源。', 400, 'BAD_IDS')
+  }
+  const ids = [...new Set(input.ids.filter((id): id is string => typeof id === 'string' && /^[\w.-]{1,200}$/.test(id)))]
+  if (ids.length === 0) throw new ImportError('请指定要测试的源。', 400, 'BAD_IDS')
+  if (ids.length > 40) throw new ImportError('一次最多测试 40 个源。', 400, 'TOO_MANY')
+
+  const settings = await readSettings(root)
+  const keyword = typeof input.keyword === 'string' && input.keyword.trim()
+    ? input.keyword.trim().slice(0, 40)
+    : settings.testKeyword
+  const concurrency = clampConcurrency(input.concurrency ?? settings.concurrency)
+  const listed = await listSources(root)
+  const byId = new Map(listed.map(source => [source.id, source]))
+  const targets = ids.map(id => byId.get(id)).filter((source): source is SourceSummary => Boolean(source))
+  if (targets.length === 0) throw new ImportError('找不到这个源。', 404, 'SOURCE_NOT_FOUND')
+
+  const results: SourceTestResult[] = []
+  await mapPool(targets, concurrency, async source => {
+    results.push(await probeSource(root, source, keyword))
+  })
+  results.sort((left, right) => ids.indexOf(left.id) - ids.indexOf(right.id))
+  return { results }
+}
+
+async function probeSource(root: string, source: SourceSummary, keyword: string): Promise<SourceTestResult> {
+  const started = Date.now()
+  const base = { id: source.id, name: source.name, keyword }
+  if (source.browserRequired) {
+    return {
+      ...base,
+      status: 'skip',
+      stage: 'none',
+      message: '当前不支持：这条规则需要浏览器渲染。',
+      ms: Date.now() - started
+    }
+  }
+
+  let rule: Record<string, unknown>
+  let manager: RuleManager
+  try {
+    const opened = await openManager(root, source)
+    rule = opened.rule
+    manager = opened.manager
+  } catch (error) {
+    return {
+      ...base,
+      status: 'fail',
+      stage: 'open',
+      message: faultMessage(error),
+      ms: Date.now() - started
+    }
+  }
+
+  const searchUrl = textOf(rule.searchUrl)
+  const discoverUrl = textOf(rule.discoverUrl)
+  if (!searchUrl && !discoverUrl) {
+    return {
+      ...base,
+      status: 'skip',
+      stage: 'none',
+      message: '没有可测的搜索或发现入口。',
+      ms: Date.now() - started
+    }
+  }
+
+  let searchHits: number | undefined
+  let searchSamples: string[] | undefined
+  let searchFault: string | undefined
+  if (searchUrl) {
+    try {
+      const list = await withTimeout(manager.search(keyword, 1), TEST_TIMEOUT_MS)
+      const hits = namedHits(list)
+      searchHits = hits.length
+      searchSamples = sampleNames(hits)
+    } catch (error) {
+      searchFault = faultMessage(error)
+      if (!discoverUrl) {
+        return {
+          ...base,
+          status: 'fail',
+          method: 'search',
+          stage: 'search',
+          message: searchFault,
+          ms: Date.now() - started
+        }
+      }
+    }
+  }
+
+  if (discoverUrl) {
+    try {
+      const probed = await probeDiscoverList(manager)
+      if (searchFault) {
+        return {
+          ...base,
+          status: 'ok',
+          method: 'discover',
+          stage: 'discover',
+          hits: probed.hits,
+          samples: probed.samples,
+          message: `搜索失败，已改测发现：${searchFault}`,
+          ms: Date.now() - started
+        }
+      }
+      const useSearch = searchHits !== undefined
+      return {
+        ...base,
+        status: 'ok',
+        method: useSearch ? 'search' : 'discover',
+        stage: useSearch ? 'search' : 'discover',
+        hits: searchHits ?? probed.hits,
+        samples: useSearch ? searchSamples : probed.samples,
+        ms: Date.now() - started
+      }
+    } catch (error) {
+      if (searchHits !== undefined) {
+        return {
+          ...base,
+          status: 'fail',
+          method: 'discover',
+          stage: 'discover',
+          hits: searchHits,
+          samples: searchSamples,
+          message: `搜索可用，发现列表失败：${faultMessage(error)}`,
+          ms: Date.now() - started
+        }
+      }
+      return {
+        ...base,
+        status: 'fail',
+        method: 'discover',
+        stage: 'discover',
+        message: faultMessage(error),
+        ms: Date.now() - started
+      }
+    }
+  }
+
+  return {
+    ...base,
+    status: 'ok',
+    method: 'search',
+    stage: 'search',
+    hits: searchHits || 0,
+    samples: searchSamples,
+    ms: Date.now() - started
+  }
+}
+
+async function probeDiscoverList(manager: RuleManager): Promise<{ hits: number, samples: string[] }> {
+  const map = await withTimeout(manager.discoverMap(), TEST_TIMEOUT_MS)
+  const value = firstDiscoverValue(map)
+  if (!value) {
+    const groups = asList(map)
+    return { hits: groups.length, samples: sampleNames(groups) }
+  }
+  const list = await withTimeout(manager.discover(value, 1), TEST_TIMEOUT_MS)
+  const hits = namedHits(list)
+  return { hits: hits.length, samples: sampleNames(hits) }
+}
+
+function namedHits(list: unknown) {
+  return asList(list).filter(item => textOf(item.url) && textOf(item.name))
+}
+
+function sampleNames(items: Array<Record<string, unknown>>, limit = 3) {
+  const names: string[] = []
+  for (const item of items) {
+    const name = textOf(item.name)
+    if (!name) continue
+    names.push(name)
+    if (names.length >= limit) break
+  }
+  return names
+}
+
+function firstDiscoverValue(map: unknown) {
+  for (const group of asList(map)) {
+    for (const pair of asList(group.pairs)) {
+      const value = textOf(pair.value)
+      if (value) return value
+    }
+  }
+  return ''
+}
+
 export async function loadDiscoverMap(root: string, sourceId: unknown): Promise<{ groups: DiscoverGroup[] }> {
-  const opened = await openReady(root, sourceId)
-  const map = await withTimeout(opened.manager.discoverMap())
-  const groups = asList(map).map(group => ({
-    name: textOf(group.name) || '分类',
-    pairs: asList(group.pairs).map(pair => ({
-      name: textOf(pair.name) || '未命名',
-      value: textOf(pair.value)
-    })).filter(pair => pair.value)
-  })).filter(group => group.pairs.length > 0)
-  return { groups }
+  try {
+    const opened = await openReady(root, sourceId)
+    const map = await withTimeout(opened.manager.discoverMap())
+    const groups = asList(map).map(group => ({
+      name: textOf(group.name) || '分类',
+      pairs: asList(group.pairs).map(pair => ({
+        name: textOf(pair.name) || '未命名',
+        value: textOf(pair.value)
+      })).filter(pair => pair.value)
+    })).filter(group => group.pairs.length > 0)
+    return { groups }
+  } catch (error) {
+    if (error instanceof ImportError) throw error
+    throw new ImportError(faultMessage(error) || '无法读取发现分类。', 502, 'DISCOVER_MAP_FAILED')
+  }
 }
 
 export async function loadDiscover(root: string, sourceId: unknown, value: unknown, pageValue?: unknown): Promise<{ items: SearchHit[], page: number, hasMore: boolean }> {
   const target = typeof value === 'string' ? value.trim() : ''
   if (!target) throw new ImportError('请选择分类。')
-  const page = clampPage(pageValue)
-  const opened = await openReady(root, sourceId)
-  const canPage = usesPageToken(target) || usesPageToken(opened.rule.discoverUrl) || textOf(opened.rule.discoverNextUrl).length > 0
-  if (page > 1 && !canPage) return { items: [], page, hasMore: false }
-  const key = `${root}\n${opened.summary.id}\n${target}`
-  const saved = page > 1 ? discoverSessions.get(key) : undefined
-  const manager = saved?.manager ?? opened.manager
-  if (page === 1) rememberDiscover(key, opened.manager)
-  const list = await withTimeout(manager.discover(target, page))
-  const items: SearchHit[] = []
-  for (const item of asList(list)) {
-    const url = textOf(item.url)
-    const name = textOf(item.name)
-    if (!url || !name) continue
-    items.push({
-      sourceId: opened.summary.id,
-      sourceName: opened.summary.name,
-      kind: opened.summary.kind,
-      url,
-      name,
-      author: textOf(item.author),
-      cover: exposeImage(opened.summary.id, opened.summary.host, textOf(item.cover)),
-      chapter: textOf(item.chapter),
-      description: textOf(item.description),
-      host: opened.summary.host
-    })
+  try {
+    const page = clampPage(pageValue)
+    const opened = await openReady(root, sourceId)
+    const requestUrl = alignDiscoverTarget(target, opened.rule)
+    const canPage = usesPageToken(requestUrl) || usesPageToken(opened.rule.discoverUrl) || textOf(opened.rule.discoverNextUrl).length > 0
+    if (page > 1 && !canPage) return { items: [], page, hasMore: false }
+    const key = `${root}\n${opened.summary.id}\n${requestUrl}`
+    const saved = page > 1 ? discoverSessions.get(key) : undefined
+    const manager = saved?.manager ?? opened.manager
+    if (page === 1) rememberDiscover(key, opened.manager)
+    const list = await withTimeout(manager.discover(requestUrl, page))
+    const items: SearchHit[] = []
+    for (const item of asList(list)) {
+      const url = textOf(item.url)
+      const name = textOf(item.name)
+      if (!url || !name) continue
+      items.push({
+        sourceId: opened.summary.id,
+        sourceName: opened.summary.name,
+        kind: opened.summary.kind,
+        url,
+        name,
+        author: textOf(item.author),
+        cover: exposeImage(opened.summary.id, opened.summary.host, textOf(item.cover)),
+        chapter: textOf(item.chapter),
+        description: textOf(item.description),
+        host: opened.summary.host
+      })
+    }
+    return { items, page, hasMore: canPage && items.length > 0 }
+  } catch (error) {
+    if (error instanceof ImportError) throw error
+    throw new ImportError(faultMessage(error) || '无法读取发现列表。', 502, 'DISCOVER_FAILED')
   }
-  return { items, page, hasMore: canPage && items.length > 0 }
 }
 
 export async function loadChapters(root: string, sourceId: unknown, url: unknown, pageValue?: unknown): Promise<{ chapters: ChapterRow[], page: number, hasMore: boolean }> {
@@ -170,15 +391,74 @@ export async function loadContent(root: string, sourceId: unknown, url: unknown)
 
 async function openReady(root: string, sourceId: unknown) {
   if (typeof sourceId !== 'string' || !sourceId) throw new ImportError('请指定源。')
-  const { summary, rule } = await readStoredRule(root, sourceId)
+  const { summary, rule: stored } = await readStoredRule(root, sourceId)
   if (!summary.enabled) throw new ImportError('这个源已停用。')
   if (summary.browserRequired) throw new ImportError('当前不支持：这条规则需要浏览器渲染。')
+  const rule = alignDiscoverRule(stored)
   return { summary, rule, manager: createRuleManager(rule as unknown as Rule) as RuleManager }
 }
 
 async function openManager(root: string, source: SourceSummary) {
-  const { rule } = await readStoredRule(root, source.id)
+  const { rule: stored } = await readStoredRule(root, source.id)
+  const rule = alignDiscoverRule(stored)
   return { summary: source, rule, manager: createRuleManager(rule as unknown as Rule) as RuleManager }
+}
+
+/** Mirror rules often update host/searchUrl but leave absolute discoverUrl on a dead domain. */
+function alignDiscoverRule(rule: Record<string, unknown>): Record<string, unknown> {
+  const discoverUrl = textOf(rule.discoverUrl)
+  if (!discoverUrl || discoverUrl.startsWith('@js:')) return rule
+  const preferred = preferredOrigin(rule)
+  if (!preferred) return rule
+
+  const origins = new Set<string>()
+  for (const line of discoverUrl.split(/\n\s*|&&/)) {
+    const part = (line.split('::').pop() || '').trim()
+    if (!/^https?:\/\//i.test(part)) continue
+    try {
+      origins.add(new URL(part).origin)
+    } catch {
+      // ignore malformed absolute URLs
+    }
+  }
+  if (origins.size !== 1) return rule
+  const [only] = origins
+  if (!only || only === preferred) return rule
+  return { ...rule, discoverUrl: discoverUrl.split(only).join(preferred) }
+}
+
+function preferredOrigin(rule: Record<string, unknown>) {
+  const searchUrl = textOf(rule.searchUrl)
+  if (/^https?:\/\//i.test(searchUrl)) {
+    try {
+      return new URL(searchUrl).origin
+    } catch {
+      // fall through to host
+    }
+  }
+  const host = textOf(rule.host)
+  if (!host) return ''
+  try {
+    return new URL(/^https?:\/\//i.test(host) ? host : `http://${host}`).origin
+  } catch {
+    return ''
+  }
+}
+
+function alignDiscoverTarget(value: string, rule: Record<string, unknown>) {
+  if (!/^https?:\/\//i.test(value)) return value
+  const preferred = preferredOrigin(rule)
+  if (!preferred) return value
+  try {
+    const target = new URL(value)
+    const preferredUrl = new URL(preferred)
+    if (target.hostname === preferredUrl.hostname) return value
+    target.protocol = preferredUrl.protocol
+    target.host = preferredUrl.host
+    return target.toString()
+  } catch {
+    return value
+  }
 }
 
 function rememberDiscover(key: string, manager: RuleManager) {
@@ -225,9 +505,9 @@ function clampConcurrency(value: unknown) {
   return Math.min(8, Math.max(1, number))
 }
 
-function withTimeout<T>(promise: Promise<T>): Promise<T> {
+function withTimeout<T>(promise: Promise<T>, ms = TIMEOUT_MS): Promise<T> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('请求超时。')), TIMEOUT_MS)
+    const timer = setTimeout(() => reject(new Error('请求超时。')), ms)
     promise.then(
       value => { clearTimeout(timer); resolve(value) },
       error => { clearTimeout(timer); reject(error) }

@@ -1,6 +1,51 @@
 // dsh/index.ts
 import Schema from "@deepseek-ai/schemastery";
 
+// src/server/agent-skill.ts
+var TAICHI_MEDIA_SKILL_NAME = "taichi-media";
+var TAICHI_MEDIA_SKILL_DESCRIPTION = "\u914D\u7F6E\u548C\u4F7F\u7528\u591A\u9605\u3002\u7528\u6237\u7ED9\u51FA\u7F51\u7AD9\u6216\u4EA6\u641C\u89C4\u5219\uFF0C\u5E0C\u671B\u6DFB\u52A0\u3001\u521B\u5EFA\u6216\u5BFC\u5165\u4E66\u7C4D\u3001\u6F2B\u753B\u3001\u5F71\u89C6\u3001\u97F3\u9891\u6E90\u65F6\u4F7F\u7528\uFF1B\u8BFB\u5B8C\u540E\u7528 taichi_media_import_sources \u5199\u5165\u591A\u9605\u3002";
+var TAICHI_MEDIA_SKILL = {
+  name: TAICHI_MEDIA_SKILL_NAME,
+  description: TAICHI_MEDIA_SKILL_DESCRIPTION,
+  // Match oil-creator / runtime skill registrations: source must be "runtime".
+  source: "runtime",
+  invocation: { modelInvocable: true, userInvocable: true },
+  content: `# \u591A\u9605\u7684\u6E90
+
+\u591A\u9605\u662F DSH \u91CC\u7684\u9605\u8BFB\u5DE5\u4F5C\u53F0\uFF0C\u6E90\u8986\u76D6\u56DB\u7C7B\uFF1A\u4E66\u7C4D\uFF08\u5C0F\u8BF4\uFF09\u3001\u6F2B\u753B\uFF08\u542B\u56FE\u96C6\u548C\u58C1\u7EB8\uFF09\u3001\u5F71\u89C6\u3001\u97F3\u9891\u3002
+
+\u4E00\u6761\u6E90\u662F\u4EA6\u641C\u89C4\u5219\uFF0C\u7528\u6765\u544A\u8BC9\u591A\u9605\uFF1A\u8FD9\u4E2A\u7AD9\u600E\u4E48\u641C\u7D22\u3001\u600E\u4E48\u5217\u76EE\u5F55\u3001\u600E\u4E48\u53D6\u51FA\u6B63\u6587\u6216\u5A92\u4F53\u3002\u5B83\u5B58\u5728\u591A\u9605\u81EA\u5DF1\u7684\u6E90\u5217\u8868\u91CC\uFF0C\u89C4\u5219\u9875\u80FD\u770B\u5230\uFF0C\u4E4B\u540E\u53EF\u4EE5\u641C\u7D22\u548C\u6253\u5F00\u3002\u5B83\u4E0D\u662F\u6D4F\u89C8\u5668\u4E66\u7B7E\uFF0C\u4E5F\u4E0D\u662F\u5F53\u524D\u4EE3\u7801\u9879\u76EE\u91CC\u7684\u6587\u4EF6\u3002
+
+\u7528\u6237\u7ED9\u51FA\u4E00\u4E2A\u7F51\u7AD9\uFF0C\u5E76\u8BF4\u300C\u5E2E\u6211\u6DFB\u52A0\u8FD9\u4E2A\u6E90\u300D\u300C\u521B\u5EFA\u6210\u6E90\u300D\u300C\u5BFC\u5165\u8FD9\u4E2A\u7AD9\u300D\u65F6\uFF0C\u610F\u601D\u662F\uFF1A\u8BC6\u522B\u8FD9\u4E2A\u7AD9\u5C5E\u4E8E\u54EA\u4E00\u7C7B\uFF0C\u4E3A\u5B83\u5199\u597D\u89C4\u5219\uFF0C\u5BFC\u5165\u591A\u9605\u3002\u4F8B\u5982 \`https://m.shubiquge.com/\` \u662F\u4E66\u7C4D\u7AD9\uFF0C\u5BF9\u5E94 novel\u3002\u6F2B\u753B\u7AD9\u5BF9\u5E94 manga\uFF0C\u5F71\u89C6\u7AD9\u5BF9\u5E94 video\uFF0C\u97F3\u4E50\u6216\u6709\u58F0\u7AD9\u5BF9\u5E94 audio\u3002\u770B\u4E0D\u51C6\u65F6\u95EE\u8FD9\u56DB\u7C7B\u91CC\u7684\u54EA\u4E00\u79CD\u3002\u7528\u6237\u5DF2\u7ECF\u8D34\u4E86\u4EA6\u641C JSON\u3001\`eso://\` \u6216\u89C4\u5219\u6587\u4EF6\u94FE\u63A5\u65F6\uFF0C\u90A3\u5C31\u662F\u73B0\u6210\u89C4\u5219\uFF0C\u76F4\u63A5\u5BFC\u5165\u3002
+
+## \u600E\u4E48\u505A
+
+1. \u770B\u8FD9\u4E2A\u7AD9\u7684\u641C\u7D22\u6216\u5206\u7C7B\u3001\u5217\u8868\u91CC\u7684\u540D\u79F0\u548C\u94FE\u63A5\u3001\u76EE\u5F55\uFF0C\u4EE5\u53CA\u6B63\u6587\u6216\u64AD\u653E\u5730\u5740\u3002
+2. \u5199\u6210\u89C4\u5219\uFF1A\`name\`\u3001\`host\`\u3001\`contentType\`\uFF080 \u6F2B\u753B\uFF0C1 \u6216 5 \u4E66\u7C4D\uFF0C2 \u5F71\u89C6\uFF0C3 \u97F3\u9891\uFF09\uFF0C\u518D\u52A0\u4E0A \`searchUrl\` \u6216 \`discoverUrl\`\uFF0C\u4EE5\u53CA\u5217\u8868\u5B57\u6BB5\u3002\u7B2C\u4E00\u6B21\u53EF\u4EE5\u4E0D\u5199 \`id\`\uFF0C\u7CFB\u7EDF\u4F1A\u751F\u6210\u3002
+3. \u8C03\u7528 \`taichi_media_import_sources\`\u3002\`text\` \u662F\u6574\u6BB5\u89C4\u5219 JSON\uFF08\u4E0D\u662F\u5355\u72EC\u518D\u4F20 id\uFF09\u3002\u7F51\u7AD9\u9996\u9875\u8981\u5148\u5199\u6210\u89C4\u5219\u518D\u4F20\u5165\u3002
+4. \u5DE5\u5177\u4F1A\u81EA\u52A8\u6D4B\u6E90\uFF0C\u8FD4\u56DE \`import.saved\`\u3001\`summary\`\u3001\`tests\`\u3002\u6D4B\u6E90\u5931\u8D25\u65F6\uFF1A\u6539\u89C4\u5219\u540E**\u5FC5\u987B\u6CBF\u7528** \`import.saved[].id\`\uFF08\u6216 \`tests[].id\`\uFF09\u5199\u56DE JSON \u518D\u5BFC\u5165\uFF0C\u8FD9\u6837\u662F\u66F4\u65B0\u540C\u4E00\u6761\u3002\u5373\u4F7F\u5FD8\u4E86\u5199 id\uFF0C\u53EA\u8981 \`host\` + \u7C7B\u578B\u4E0D\u53D8\uFF0C\u4E5F\u4F1A\u66F4\u65B0\u5DF2\u6709\u6E90\uFF0C\u4E0D\u4F1A\u91CD\u590D\u521B\u5EFA\u3002
+
+## \u53C2\u6570
+
+- \`text\`\uFF1A\u89C4\u5219 JSON\u3001\u6570\u7EC4\u3001\`eso://\`\uFF0C\u6216\u89C4\u5219\u6587\u4EF6 URL
+- \`kind\`\uFF1A\u89C4\u5219\u91CC\u6CA1\u6709 \`contentType\` \u65F6\u586B\u5199\uFF0Cmanga / novel / video / audio
+- \`confirmed\`\uFF1A\u89C4\u5219\u91CC\u6709 \`@js:\` \u6216 \`loadJs\` \u65F6\uFF0C\u5411\u7528\u6237\u8BF4\u660E\u811A\u672C\u4F1A\u5728\u670D\u52A1\u7AEF\u6267\u884C\uFF0C\u540C\u610F\u540E\u518D\u4F20 true
+- \`keyword\`\uFF1A\u7528\u6765\u8BD5\u641C\u7D22\u7684\u8BCD\uFF0C\u53EF\u4EE5\u4E0D\u4F20
+
+## \u8FD4\u56DE\u91CC\u5728\u8BF4\u4EC0\u4E48
+
+\`needsKind\`\uFF1A\u8FD8\u6CA1\u5199\u5165\uFF0C\u8865\u4E0A\u7C7B\u578B\u518D\u8C03\u3002\`needsConfirm\`\uFF1A\u89C4\u5219\u542B\u811A\u672C\uFF0C\u8FD8\u6CA1\u5199\u5165\u3002\`rejected\`\uFF1A\u8FD9\u6761\u6CA1\u88AB\u63A5\u53D7\uFF0C\u770B \`reason\`\u3002
+
+\`tested: true\` \u65F6\u6BCF\u6761\u6709 \`status\`\uFF1Aok\u3001fail\u3001skip\u3002\`stage\` \u4E3A search \u6216 discover \u4E14\u5931\u8D25\uFF0C\u6216\u547D\u4E2D\u6570\u4E3A 0\uFF0C\u8BF4\u660E\u641C\u7D22\u3001\u53D1\u73B0\u6216\u5217\u8868\u5B57\u6BB5\u8FD8\u5BF9\u4E0D\u4E0A\u3002\`skip\` \u4E14\u89C4\u5219\u542B \`@web:\`\uFF0C\u8868\u793A\u5B83\u4F9D\u8D56\u6D4F\u89C8\u5668\u6E32\u67D3\uFF0C\u591A\u9605\u4F1A\u4FDD\u5B58\u5E76\u9ED8\u8BA4\u505C\u7528\u3002
+
+\u6539\u5230\u6D4B\u8BD5\u80FD\u5BF9\u4E0A\u4E4B\u540E\uFF0C\u518D\u544A\u8BC9\u7528\u6237\u8FD9\u56DB\u7C7B\u91CC\u7684\u8FD9\u6761\u6E90\u5DF2\u7ECF\u5728\u591A\u9605\u91CC\u3002
+`
+};
+var TAICHI_MEDIA_SKILL_CONTENT = TAICHI_MEDIA_SKILL.content;
+function registerMediaAgentSkill(ctx) {
+  return ctx.skills.register(TAICHI_MEDIA_SKILL);
+}
+
 // src/server/catalog.ts
 import { createRuleManager } from "@any-reader/core";
 
@@ -43,6 +88,8 @@ function planImport(text, options) {
   const chosen = options.kind ?? null;
   const confirmed = options.confirmed === true;
   const existingIds = options.existingIds;
+  const existingByHostKind = hostKindIndex(options.existingSources);
+  const batchByHostKind = /* @__PURE__ */ new Map();
   if (rules.length === 0) {
     return { needsConfirm: false, needsKind: false, rejected, preview, ready };
   }
@@ -64,6 +111,16 @@ function planImport(text, options) {
     const rawId = stringField(raw.id);
     const safeId = isSafeRuleId(rawId);
     const kind = mapped ?? chosen;
+    const resolvedId = kind === null ? safeId && existingIds?.has(rawId) ? rawId : null : resolveSourceId({
+      rawId,
+      safeId,
+      host,
+      kind,
+      existingIds,
+      existingByHostKind,
+      batchByHostKind
+    });
+    const replacing = Boolean(resolvedId && existingIds?.has(resolvedId));
     const item = {
       name: name2,
       kind,
@@ -71,8 +128,8 @@ function planImport(text, options) {
       author,
       hasScript: flags.hasScript,
       browserRequired: flags.browserRequired,
-      replacing: safeId && (existingIds?.has(rawId) ?? false),
-      willAdd: !safeId
+      replacing,
+      willAdd: !replacing
     };
     if (kind === null) {
       needsKind = true;
@@ -84,7 +141,9 @@ function planImport(text, options) {
       preview.push(item);
       continue;
     }
-    const id = safeId ? rawId : randomUUID();
+    const id = resolvedId;
+    const key = hostKindKey(host, kind);
+    if (key && !batchByHostKind.has(key)) batchByHostKind.set(key, id);
     const storedType = mapped === null ? KIND_CONTENT_TYPE[kind] : contentType;
     try {
       const rule = createRule({ ...raw, id, contentType: storedType ?? KIND_CONTENT_TYPE[kind] });
@@ -105,6 +164,40 @@ function planImport(text, options) {
     }
   }
   return { needsConfirm, needsKind, rejected, preview, ready };
+}
+function hostKindKey(host, kind) {
+  const normalized = normalizeHost(host);
+  return normalized ? `${kind}:${normalized}` : "";
+}
+function hostKindIndex(sources) {
+  const index = /* @__PURE__ */ new Map();
+  for (const source of sources ?? []) {
+    const key = hostKindKey(source.host, source.kind);
+    if (key && !index.has(key)) index.set(key, source.id);
+  }
+  return index;
+}
+function resolveSourceId(input) {
+  const key = hostKindKey(input.host, input.kind);
+  if (input.safeId && input.existingIds?.has(input.rawId)) return input.rawId;
+  if (key) {
+    const fromBatch = input.batchByHostKind.get(key);
+    if (fromBatch) return fromBatch;
+    const fromExisting = input.existingByHostKind.get(key);
+    if (fromExisting) return fromExisting;
+  }
+  if (input.safeId) return input.rawId;
+  return randomUUID();
+}
+function normalizeHost(host) {
+  const trimmed = host.trim();
+  if (!trimmed) return "";
+  try {
+    const url = new URL(/^[a-z][a-z0-9+.-]*:/i.test(trimmed) ? trimmed : `https://${trimmed}`);
+    return `${url.protocol}//${url.host}`.toLowerCase();
+  } catch {
+    return trimmed.toLowerCase().replace(/\/+$/, "");
+  }
 }
 function parseRuleText(text) {
   const trimmed = stripBom(text).trim();
@@ -360,27 +453,43 @@ async function resolveImportText(text) {
 async function importSources(root, text, options) {
   const existing = await listSources(root);
   const existingIds = new Set(existing.map((source) => source.id));
-  const plan = planImport(await resolveImportText(text), { ...options, existingIds });
-  if (plan.ready.length === 0) {
-    return { ...plan, saved: [], updated: 0, sources: existing };
+  const plan = planImport(await resolveImportText(text), {
+    ...options,
+    existingIds,
+    existingSources: existing.map((source) => ({ id: source.id, host: source.host, kind: source.kind }))
+  });
+  const ready = dedupeReady(plan.ready);
+  if (plan.needsConfirm || plan.needsKind || ready.length === 0) {
+    return { ...plan, ready, saved: [], updated: 0, sources: existing };
   }
   const enabledById = new Map(existing.map((source) => [source.id, source.enabled]));
   const saved = [];
-  for (const prepared of dedupeReady(plan.ready)) {
-    const previous = enabledById.get(prepared.id);
-    const enabled = previous ?? !prepared.browserRequired;
-    const summary = summaryFrom(prepared, enabled);
-    await writeRule(root, prepared.id, prepared.rule);
-    saved.push(summary);
+  const writtenNew = [];
+  try {
+    for (const prepared of ready) {
+      const previous = enabledById.get(prepared.id);
+      const enabled = previous ?? !prepared.browserRequired;
+      const summary = summaryFrom(prepared, enabled);
+      const isNew = !existingIds.has(prepared.id);
+      await writeRule(root, prepared.id, prepared.rule);
+      if (isNew) writtenNew.push(prepared.id);
+      saved.push(summary);
+    }
+    const savedIds = new Set(saved.map((source) => source.id));
+    const sources = [
+      ...existing.filter((source) => !savedIds.has(source.id)),
+      ...saved
+    ];
+    await saveSources(root, sources);
+    const updated = saved.filter((source) => existingIds.has(source.id)).length;
+    return { ...plan, ready, saved, updated, sources };
+  } catch (error) {
+    for (const id of writtenNew) {
+      await unlink(join2(root, "rules", `${id}.json`)).catch(() => {
+      });
+    }
+    throw error;
   }
-  const savedIds = new Set(saved.map((source) => source.id));
-  const sources = [
-    ...existing.filter((source) => !savedIds.has(source.id)),
-    ...saved
-  ];
-  await saveSources(root, sources);
-  const updated = saved.filter((source) => existingIds.has(source.id)).length;
-  return { ...plan, ready: dedupeReady(plan.ready), saved, updated, sources };
 }
 async function readStoredRule(root, id) {
   if (!/^[\w.-]{1,200}$/.test(id)) throw new ImportError("\u627E\u4E0D\u5230\u8FD9\u4E2A\u6E90\u3002", 404, "SOURCE_NOT_FOUND");
@@ -672,12 +781,17 @@ var FILE2 = "settings.json";
 var RATES = [0.75, 1, 1.25, 1.5, 2];
 var FONTS = ["small", "medium", "large"];
 var BACKGROUNDS = ["default", "soft", "dark"];
+var LINE_HEIGHTS = ["compact", "normal", "relaxed"];
+var WIDTHS = ["narrow", "regular", "wide"];
 var DEFAULT_SETTINGS = {
   concurrency: 4,
   defaultSearchKind: "all",
   fontSize: "medium",
   readingBackground: "default",
-  playbackRate: 1
+  lineHeight: "normal",
+  contentWidth: "regular",
+  playbackRate: 1,
+  testKeyword: "\u6D4B\u8BD5"
 };
 async function readSettings(root) {
   await mkdir3(root, { recursive: true });
@@ -705,17 +819,24 @@ function sanitize(value) {
   const scope = record.defaultSearchKind;
   const font = record.fontSize;
   const background = record.readingBackground;
+  const lineHeight = record.lineHeight;
+  const contentWidth = record.contentWidth;
+  const testKeyword = typeof record.testKeyword === "string" ? record.testKeyword.trim().slice(0, 40) : DEFAULT_SETTINGS.testKeyword;
   return {
     concurrency: Number.isInteger(concurrency) ? Math.min(8, Math.max(1, concurrency)) : DEFAULT_SETTINGS.concurrency,
     defaultSearchKind: scope === "all" || isMediaKind(scope) ? scope : DEFAULT_SETTINGS.defaultSearchKind,
     fontSize: FONTS.includes(font) ? font : DEFAULT_SETTINGS.fontSize,
     readingBackground: BACKGROUNDS.includes(background) ? background : DEFAULT_SETTINGS.readingBackground,
-    playbackRate: RATES.includes(rate) ? rate : DEFAULT_SETTINGS.playbackRate
+    lineHeight: LINE_HEIGHTS.includes(lineHeight) ? lineHeight : DEFAULT_SETTINGS.lineHeight,
+    contentWidth: WIDTHS.includes(contentWidth) ? contentWidth : DEFAULT_SETTINGS.contentWidth,
+    playbackRate: RATES.includes(rate) ? rate : DEFAULT_SETTINGS.playbackRate,
+    testKeyword: testKeyword || DEFAULT_SETTINGS.testKeyword
   };
 }
 
 // src/server/catalog.ts
 var TIMEOUT_MS = 2e4;
+var TEST_TIMEOUT_MS = 15e3;
 var discoverSessions = /* @__PURE__ */ new Map();
 async function searchCatalog(root, input) {
   const keyword = typeof input.keyword === "string" ? input.keyword.trim() : "";
@@ -763,51 +884,235 @@ async function searchCatalog(root, input) {
   });
   return { groups, errors, page, hasMore };
 }
+async function testSources(root, input) {
+  if (!Array.isArray(input.ids) || input.ids.some((id) => typeof id !== "string") || input.ids.length === 0) {
+    throw new ImportError("\u8BF7\u6307\u5B9A\u8981\u6D4B\u8BD5\u7684\u6E90\u3002", 400, "BAD_IDS");
+  }
+  const ids = [...new Set(input.ids.filter((id) => typeof id === "string" && /^[\w.-]{1,200}$/.test(id)))];
+  if (ids.length === 0) throw new ImportError("\u8BF7\u6307\u5B9A\u8981\u6D4B\u8BD5\u7684\u6E90\u3002", 400, "BAD_IDS");
+  if (ids.length > 40) throw new ImportError("\u4E00\u6B21\u6700\u591A\u6D4B\u8BD5 40 \u4E2A\u6E90\u3002", 400, "TOO_MANY");
+  const settings = await readSettings(root);
+  const keyword = typeof input.keyword === "string" && input.keyword.trim() ? input.keyword.trim().slice(0, 40) : settings.testKeyword;
+  const concurrency = clampConcurrency(input.concurrency ?? settings.concurrency);
+  const listed = await listSources(root);
+  const byId = new Map(listed.map((source) => [source.id, source]));
+  const targets = ids.map((id) => byId.get(id)).filter((source) => Boolean(source));
+  if (targets.length === 0) throw new ImportError("\u627E\u4E0D\u5230\u8FD9\u4E2A\u6E90\u3002", 404, "SOURCE_NOT_FOUND");
+  const results = [];
+  await mapPool(targets, concurrency, async (source) => {
+    results.push(await probeSource(root, source, keyword));
+  });
+  results.sort((left, right) => ids.indexOf(left.id) - ids.indexOf(right.id));
+  return { results };
+}
+async function probeSource(root, source, keyword) {
+  const started = Date.now();
+  const base = { id: source.id, name: source.name, keyword };
+  if (source.browserRequired) {
+    return {
+      ...base,
+      status: "skip",
+      stage: "none",
+      message: "\u5F53\u524D\u4E0D\u652F\u6301\uFF1A\u8FD9\u6761\u89C4\u5219\u9700\u8981\u6D4F\u89C8\u5668\u6E32\u67D3\u3002",
+      ms: Date.now() - started
+    };
+  }
+  let rule;
+  let manager;
+  try {
+    const opened = await openManager(root, source);
+    rule = opened.rule;
+    manager = opened.manager;
+  } catch (error) {
+    return {
+      ...base,
+      status: "fail",
+      stage: "open",
+      message: faultMessage(error),
+      ms: Date.now() - started
+    };
+  }
+  const searchUrl = textOf(rule.searchUrl);
+  const discoverUrl = textOf(rule.discoverUrl);
+  if (!searchUrl && !discoverUrl) {
+    return {
+      ...base,
+      status: "skip",
+      stage: "none",
+      message: "\u6CA1\u6709\u53EF\u6D4B\u7684\u641C\u7D22\u6216\u53D1\u73B0\u5165\u53E3\u3002",
+      ms: Date.now() - started
+    };
+  }
+  let searchHits;
+  let searchSamples;
+  let searchFault;
+  if (searchUrl) {
+    try {
+      const list = await withTimeout(manager.search(keyword, 1), TEST_TIMEOUT_MS);
+      const hits = namedHits(list);
+      searchHits = hits.length;
+      searchSamples = sampleNames(hits);
+    } catch (error) {
+      searchFault = faultMessage(error);
+      if (!discoverUrl) {
+        return {
+          ...base,
+          status: "fail",
+          method: "search",
+          stage: "search",
+          message: searchFault,
+          ms: Date.now() - started
+        };
+      }
+    }
+  }
+  if (discoverUrl) {
+    try {
+      const probed = await probeDiscoverList(manager);
+      if (searchFault) {
+        return {
+          ...base,
+          status: "ok",
+          method: "discover",
+          stage: "discover",
+          hits: probed.hits,
+          samples: probed.samples,
+          message: `\u641C\u7D22\u5931\u8D25\uFF0C\u5DF2\u6539\u6D4B\u53D1\u73B0\uFF1A${searchFault}`,
+          ms: Date.now() - started
+        };
+      }
+      const useSearch = searchHits !== void 0;
+      return {
+        ...base,
+        status: "ok",
+        method: useSearch ? "search" : "discover",
+        stage: useSearch ? "search" : "discover",
+        hits: searchHits ?? probed.hits,
+        samples: useSearch ? searchSamples : probed.samples,
+        ms: Date.now() - started
+      };
+    } catch (error) {
+      if (searchHits !== void 0) {
+        return {
+          ...base,
+          status: "fail",
+          method: "discover",
+          stage: "discover",
+          hits: searchHits,
+          samples: searchSamples,
+          message: `\u641C\u7D22\u53EF\u7528\uFF0C\u53D1\u73B0\u5217\u8868\u5931\u8D25\uFF1A${faultMessage(error)}`,
+          ms: Date.now() - started
+        };
+      }
+      return {
+        ...base,
+        status: "fail",
+        method: "discover",
+        stage: "discover",
+        message: faultMessage(error),
+        ms: Date.now() - started
+      };
+    }
+  }
+  return {
+    ...base,
+    status: "ok",
+    method: "search",
+    stage: "search",
+    hits: searchHits || 0,
+    samples: searchSamples,
+    ms: Date.now() - started
+  };
+}
+async function probeDiscoverList(manager) {
+  const map = await withTimeout(manager.discoverMap(), TEST_TIMEOUT_MS);
+  const value = firstDiscoverValue(map);
+  if (!value) {
+    const groups = asList(map);
+    return { hits: groups.length, samples: sampleNames(groups) };
+  }
+  const list = await withTimeout(manager.discover(value, 1), TEST_TIMEOUT_MS);
+  const hits = namedHits(list);
+  return { hits: hits.length, samples: sampleNames(hits) };
+}
+function namedHits(list) {
+  return asList(list).filter((item) => textOf(item.url) && textOf(item.name));
+}
+function sampleNames(items, limit = 3) {
+  const names = [];
+  for (const item of items) {
+    const name2 = textOf(item.name);
+    if (!name2) continue;
+    names.push(name2);
+    if (names.length >= limit) break;
+  }
+  return names;
+}
+function firstDiscoverValue(map) {
+  for (const group of asList(map)) {
+    for (const pair of asList(group.pairs)) {
+      const value = textOf(pair.value);
+      if (value) return value;
+    }
+  }
+  return "";
+}
 async function loadDiscoverMap(root, sourceId) {
-  const opened = await openReady(root, sourceId);
-  const map = await withTimeout(opened.manager.discoverMap());
-  const groups = asList(map).map((group) => ({
-    name: textOf(group.name) || "\u5206\u7C7B",
-    pairs: asList(group.pairs).map((pair) => ({
-      name: textOf(pair.name) || "\u672A\u547D\u540D",
-      value: textOf(pair.value)
-    })).filter((pair) => pair.value)
-  })).filter((group) => group.pairs.length > 0);
-  return { groups };
+  try {
+    const opened = await openReady(root, sourceId);
+    const map = await withTimeout(opened.manager.discoverMap());
+    const groups = asList(map).map((group) => ({
+      name: textOf(group.name) || "\u5206\u7C7B",
+      pairs: asList(group.pairs).map((pair) => ({
+        name: textOf(pair.name) || "\u672A\u547D\u540D",
+        value: textOf(pair.value)
+      })).filter((pair) => pair.value)
+    })).filter((group) => group.pairs.length > 0);
+    return { groups };
+  } catch (error) {
+    if (error instanceof ImportError) throw error;
+    throw new ImportError(faultMessage(error) || "\u65E0\u6CD5\u8BFB\u53D6\u53D1\u73B0\u5206\u7C7B\u3002", 502, "DISCOVER_MAP_FAILED");
+  }
 }
 async function loadDiscover(root, sourceId, value, pageValue) {
   const target = typeof value === "string" ? value.trim() : "";
   if (!target) throw new ImportError("\u8BF7\u9009\u62E9\u5206\u7C7B\u3002");
-  const page = clampPage(pageValue);
-  const opened = await openReady(root, sourceId);
-  const canPage = usesPageToken(target) || usesPageToken(opened.rule.discoverUrl) || textOf(opened.rule.discoverNextUrl).length > 0;
-  if (page > 1 && !canPage) return { items: [], page, hasMore: false };
-  const key = `${root}
+  try {
+    const page = clampPage(pageValue);
+    const opened = await openReady(root, sourceId);
+    const requestUrl2 = alignDiscoverTarget(target, opened.rule);
+    const canPage = usesPageToken(requestUrl2) || usesPageToken(opened.rule.discoverUrl) || textOf(opened.rule.discoverNextUrl).length > 0;
+    if (page > 1 && !canPage) return { items: [], page, hasMore: false };
+    const key = `${root}
 ${opened.summary.id}
-${target}`;
-  const saved = page > 1 ? discoverSessions.get(key) : void 0;
-  const manager = saved?.manager ?? opened.manager;
-  if (page === 1) rememberDiscover(key, opened.manager);
-  const list = await withTimeout(manager.discover(target, page));
-  const items = [];
-  for (const item of asList(list)) {
-    const url = textOf(item.url);
-    const name2 = textOf(item.name);
-    if (!url || !name2) continue;
-    items.push({
-      sourceId: opened.summary.id,
-      sourceName: opened.summary.name,
-      kind: opened.summary.kind,
-      url,
-      name: name2,
-      author: textOf(item.author),
-      cover: exposeImage(opened.summary.id, opened.summary.host, textOf(item.cover)),
-      chapter: textOf(item.chapter),
-      description: textOf(item.description),
-      host: opened.summary.host
-    });
+${requestUrl2}`;
+    const saved = page > 1 ? discoverSessions.get(key) : void 0;
+    const manager = saved?.manager ?? opened.manager;
+    if (page === 1) rememberDiscover(key, opened.manager);
+    const list = await withTimeout(manager.discover(requestUrl2, page));
+    const items = [];
+    for (const item of asList(list)) {
+      const url = textOf(item.url);
+      const name2 = textOf(item.name);
+      if (!url || !name2) continue;
+      items.push({
+        sourceId: opened.summary.id,
+        sourceName: opened.summary.name,
+        kind: opened.summary.kind,
+        url,
+        name: name2,
+        author: textOf(item.author),
+        cover: exposeImage(opened.summary.id, opened.summary.host, textOf(item.cover)),
+        chapter: textOf(item.chapter),
+        description: textOf(item.description),
+        host: opened.summary.host
+      });
+    }
+    return { items, page, hasMore: canPage && items.length > 0 };
+  } catch (error) {
+    if (error instanceof ImportError) throw error;
+    throw new ImportError(faultMessage(error) || "\u65E0\u6CD5\u8BFB\u53D6\u53D1\u73B0\u5217\u8868\u3002", 502, "DISCOVER_FAILED");
   }
-  return { items, page, hasMore: canPage && items.length > 0 };
 }
 async function loadChapters(root, sourceId, url, pageValue) {
   const target = typeof url === "string" ? url.trim() : "";
@@ -838,14 +1143,66 @@ async function loadContent(root, sourceId, url) {
 }
 async function openReady(root, sourceId) {
   if (typeof sourceId !== "string" || !sourceId) throw new ImportError("\u8BF7\u6307\u5B9A\u6E90\u3002");
-  const { summary, rule } = await readStoredRule(root, sourceId);
+  const { summary, rule: stored } = await readStoredRule(root, sourceId);
   if (!summary.enabled) throw new ImportError("\u8FD9\u4E2A\u6E90\u5DF2\u505C\u7528\u3002");
   if (summary.browserRequired) throw new ImportError("\u5F53\u524D\u4E0D\u652F\u6301\uFF1A\u8FD9\u6761\u89C4\u5219\u9700\u8981\u6D4F\u89C8\u5668\u6E32\u67D3\u3002");
+  const rule = alignDiscoverRule(stored);
   return { summary, rule, manager: createRuleManager(rule) };
 }
 async function openManager(root, source) {
-  const { rule } = await readStoredRule(root, source.id);
+  const { rule: stored } = await readStoredRule(root, source.id);
+  const rule = alignDiscoverRule(stored);
   return { summary: source, rule, manager: createRuleManager(rule) };
+}
+function alignDiscoverRule(rule) {
+  const discoverUrl = textOf(rule.discoverUrl);
+  if (!discoverUrl || discoverUrl.startsWith("@js:")) return rule;
+  const preferred = preferredOrigin(rule);
+  if (!preferred) return rule;
+  const origins = /* @__PURE__ */ new Set();
+  for (const line of discoverUrl.split(/\n\s*|&&/)) {
+    const part = (line.split("::").pop() || "").trim();
+    if (!/^https?:\/\//i.test(part)) continue;
+    try {
+      origins.add(new URL(part).origin);
+    } catch {
+    }
+  }
+  if (origins.size !== 1) return rule;
+  const [only] = origins;
+  if (!only || only === preferred) return rule;
+  return { ...rule, discoverUrl: discoverUrl.split(only).join(preferred) };
+}
+function preferredOrigin(rule) {
+  const searchUrl = textOf(rule.searchUrl);
+  if (/^https?:\/\//i.test(searchUrl)) {
+    try {
+      return new URL(searchUrl).origin;
+    } catch {
+    }
+  }
+  const host = textOf(rule.host);
+  if (!host) return "";
+  try {
+    return new URL(/^https?:\/\//i.test(host) ? host : `http://${host}`).origin;
+  } catch {
+    return "";
+  }
+}
+function alignDiscoverTarget(value, rule) {
+  if (!/^https?:\/\//i.test(value)) return value;
+  const preferred = preferredOrigin(rule);
+  if (!preferred) return value;
+  try {
+    const target = new URL(value);
+    const preferredUrl = new URL(preferred);
+    if (target.hostname === preferredUrl.hostname) return value;
+    target.protocol = preferredUrl.protocol;
+    target.host = preferredUrl.host;
+    return target.toString();
+  } catch {
+    return value;
+  }
 }
 function rememberDiscover(key, manager) {
   discoverSessions.set(key, { manager, at: Date.now() });
@@ -885,9 +1242,9 @@ function clampConcurrency(value) {
   if (!Number.isInteger(number)) return 4;
   return Math.min(8, Math.max(1, number));
 }
-function withTimeout(promise) {
+function withTimeout(promise, ms = TIMEOUT_MS) {
   return new Promise((resolve2, reject) => {
-    const timer = setTimeout(() => reject(new Error("\u8BF7\u6C42\u8D85\u65F6\u3002")), TIMEOUT_MS);
+    const timer = setTimeout(() => reject(new Error("\u8BF7\u6C42\u8D85\u65F6\u3002")), ms);
     promise.then(
       (value) => {
         clearTimeout(timer);
@@ -926,14 +1283,170 @@ function faultMessage(error) {
   return "\u8FD9\u4E2A\u6E90\u6CA1\u6709\u8FD4\u56DE\u7ED3\u679C\u3002";
 }
 
+// src/server/agent-tools.ts
+function registerMediaAgentTools(ctx, root) {
+  return ctx.tools.register({
+    name: "taichi_media_import_sources",
+    description: "\u628A\u4E66\u7C4D\u3001\u6F2B\u753B\u3001\u5F71\u89C6\u6216\u97F3\u9891\u7684\u4EA6\u641C\u89C4\u5219\u5199\u5165\u591A\u9605\uFF0C\u4FDD\u5B58\u540E\u81EA\u52A8\u6D4B\u6E90\u5E76\u8FD4\u56DE\u660E\u7EC6\u3002text \u662F\u89C4\u5219 JSON\u3001\u6570\u7EC4\u3001eso:// \u6216\u89C4\u5219\u6587\u4EF6\u5730\u5740\uFF1B\u7F51\u7AD9\u9996\u9875\u8981\u5148\u5199\u6210\u89C4\u5219\u518D\u4F20\u5165\u3002",
+    parameters: {
+      type: "object",
+      properties: {
+        text: {
+          type: "string",
+          description: "\u4EA6\u641C\u89C4\u5219\uFF1AJSON\u3001JSON \u6570\u7EC4\u3001eso://\uFF0C\u6216\u89C4\u5219\u6587\u4EF6\u7684\u4E0B\u8F7D\u5730\u5740\u3002\u7F51\u7AD9\u9996\u9875\u8981\u5148\u5199\u6210\u89C4\u5219 JSON\u3002"
+        },
+        kind: {
+          type: "string",
+          enum: ["manga", "novel", "video", "audio"],
+          description: "\u56DB\u7C7B\u4E4B\u4E00\uFF1Amanga \u6F2B\u753B\uFF0Cnovel \u4E66\u7C4D\uFF0Cvideo \u5F71\u89C6\uFF0Caudio \u97F3\u9891\u3002\u89C4\u5219\u6CA1\u6709 contentType \u65F6\u5FC5\u586B\u3002"
+        },
+        confirmed: {
+          type: "boolean",
+          description: "\u89C4\u5219\u542B @js: \u6216 loadJs \u65F6\uFF0C\u7528\u6237\u540C\u610F\u540E\u624D\u4F20 true\u3002"
+        },
+        keyword: {
+          type: "string",
+          description: "\u6D4B\u6E90\u5173\u952E\u8BCD\uFF1B\u7701\u7565\u5219\u7528\u591A\u9605\u8BBE\u7F6E\u91CC\u7684\u6D4B\u8BD5\u8BCD\u3002"
+        }
+      },
+      required: ["text"],
+      additionalProperties: false
+    },
+    output: {
+      schema: { type: "string" },
+      render: (_args, value) => [{ type: "text", text: value }]
+    },
+    timeoutMs: 12e4,
+    isConcurrencySafe: () => false,
+    presentCall: (args) => ({
+      card: "generic",
+      kind: "execute",
+      title: "\u5BFC\u5165\u591A\u9605\u6E90",
+      rawInput: args
+    }),
+    async execute(args) {
+      const result = await runMediaImportTool(root, args);
+      return JSON.stringify(result, null, 2);
+    }
+  });
+}
+async function runMediaImportTool(root, args) {
+  const kind = normalizeKind(args.kind);
+  const outcome = await importSources(root, args.text, {
+    kind,
+    confirmed: args.confirmed === true
+  });
+  const { ready: _ready, ...publicImport } = outcome;
+  if (outcome.needsKind || outcome.needsConfirm || outcome.saved.length === 0) {
+    return buildMediaImportToolResult(outcome, null);
+  }
+  try {
+    const tested = await testSources(root, {
+      ids: outcome.saved.map((source) => source.id),
+      keyword: typeof args.keyword === "string" ? args.keyword : void 0
+    });
+    return buildMediaImportToolResult(outcome, tested.results);
+  } catch (error) {
+    const message = error instanceof Error && error.message ? error.message : "\u81EA\u52A8\u6D4B\u6E90\u5931\u8D25\u3002";
+    return buildMediaImportToolResult(outcome, null, message);
+  }
+}
+function buildMediaImportToolResult(outcome, tests, testError) {
+  const { ready: _ready, ...publicImport } = outcome;
+  if (outcome.needsKind || outcome.needsConfirm || outcome.saved.length === 0) {
+    return {
+      import: publicImport,
+      tested: false,
+      tests: [],
+      summary: summarizeGate(publicImport)
+    };
+  }
+  if (tests) {
+    return {
+      import: publicImport,
+      tested: true,
+      tests,
+      summary: summarizeTests(publicImport, tests)
+    };
+  }
+  return {
+    import: publicImport,
+    tested: false,
+    tests: [],
+    summary: `\u5DF2\u5BFC\u5165 ${outcome.saved.length} \u4E2A\u6E90\uFF0C\u4F46\u81EA\u52A8\u6D4B\u6E90\u5931\u8D25\uFF1A${testError || "\u672A\u77E5\u9519\u8BEF"}\u3002\u8BF7\u6839\u636E import.saved \u68C0\u67E5\u89C4\u5219\u540E\u91CD\u8BD5\u5BFC\u5165\u3002`
+  };
+}
+function normalizeKind(value) {
+  if (value == null || value === "") return null;
+  if (!isMediaKind(value)) throw new Error("kind \u5FC5\u987B\u662F manga\u3001novel\u3001video \u6216 audio\u3002");
+  return value;
+}
+function summarizeGate(outcome) {
+  if (outcome.needsKind) {
+    return "\u672A\u843D\u76D8\uFF1A\u7F3A\u5C11\u7C7B\u578B\u3002\u8BF7\u5411\u7528\u6237\u786E\u8BA4 manga / novel / video / audio\uFF0C\u7136\u540E\u5E26 kind \u91CD\u8BD5\u3002";
+  }
+  if (outcome.needsConfirm) {
+    return "\u672A\u843D\u76D8\uFF1A\u89C4\u5219\u542B\u811A\u672C\uFF08@js: \u6216 loadJs\uFF09\u3002\u5411\u7528\u6237\u8BF4\u660E\u98CE\u9669\uFF0C\u660E\u786E\u540C\u610F\u540E\u518D\u5E26 confirmed: true \u91CD\u8BD5\u3002";
+  }
+  if (outcome.rejected.length > 0 && outcome.saved.length === 0) {
+    const reasons = outcome.rejected.map((item) => `${item.name}: ${item.reason}`).join("\uFF1B");
+    return `\u672A\u4FDD\u5B58\u4EFB\u4F55\u6E90\u3002\u62D2\u7EDD\u539F\u56E0\uFF1A${reasons}`;
+  }
+  return "\u672A\u4FDD\u5B58\u4EFB\u4F55\u6E90\u3002\u8BF7\u68C0\u67E5 text \u662F\u5426\u4E3A\u6709\u6548\u7684\u4EA6\u641C\u89C4\u5219 JSON\uFF08\u5185\u5BB9\u7AD9\u4E3B\u9875 URL \u4E0D\u80FD\u76F4\u63A5\u4F5C\u4E3A text\uFF09\u3002";
+}
+function summarizeTests(outcome, tests) {
+  const ok = tests.filter((item) => item.status === "ok").length;
+  const fail2 = tests.filter((item) => item.status === "fail").length;
+  const skip = tests.filter((item) => item.status === "skip").length;
+  const lines = [
+    `\u5DF2\u5BFC\u5165 ${outcome.saved.length} \u4E2A\u6E90\uFF08\u66F4\u65B0 ${outcome.updated}\uFF09\uFF0C\u81EA\u52A8\u6D4B\u6E90\uFF1Aok=${ok} fail=${fail2} skip=${skip}\u3002`
+  ];
+  for (const item of tests.filter((entry) => entry.status === "fail")) {
+    lines.push(`- fail ${item.id} [${item.stage || "unknown"}] ${item.message || "\u65E0\u8BE6\u60C5"}`);
+  }
+  for (const item of tests.filter((entry) => entry.status === "skip")) {
+    lines.push(`- skip ${item.id} [${item.stage || "unknown"}] ${item.message || "\u65E0\u8BE6\u60C5"}`);
+  }
+  if (fail2 > 0) {
+    lines.push("\u8BF7\u6839\u636E stage/message \u6539\u6B63\u89C4\u5219 JSON \u540E\u518D\u6B21\u8C03\u7528\u672C\u5DE5\u5177\uFF08\u76F8\u540C id\uFF0C\u6216\u76F8\u540C host+\u7C7B\u578B\uFF0C\u4F1A\u66F4\u65B0\u5DF2\u6709\u6E90\uFF09\u3002");
+  }
+  return lines.join("\n");
+}
+
 // dsh/index.ts
 var name = "taichi-dsh-media";
-var inject = ["connection"];
 var Config = Schema.object({
   root: Schema.string().required()
 });
 var MAX_BODY = 8e6;
 function apply(ctx, config) {
+  ctx.inject(["skills"], (scoped) => {
+    try {
+      registerMediaAgentSkill(scoped);
+      ctx.logger?.info?.("taichi-dsh-media: registered skill taichi-media");
+    } catch (error) {
+      ctx.logger?.warn?.(
+        "taichi-dsh-media: skill registration failed: %s",
+        error instanceof Error ? error.message : String(error)
+      );
+    }
+  });
+  ctx.inject(["tools"], (scoped) => {
+    try {
+      registerMediaAgentTools(scoped, config.root);
+      ctx.logger?.info?.("taichi-dsh-media: registered tool taichi_media_import_sources");
+    } catch (error) {
+      ctx.logger?.warn?.(
+        "taichi-dsh-media: tool registration failed: %s",
+        error instanceof Error ? error.message : String(error)
+      );
+    }
+  });
+  ctx.inject(["connection"], (scoped) => {
+    registerMediaRoutes(scoped, config);
+  });
+}
+function registerMediaRoutes(ctx, config) {
   ctx.connection.fetch.register({
     path: "/api/taichi-dsh-media/sources",
     methods: ["GET"],
@@ -1050,6 +1563,19 @@ function apply(ctx, config) {
         return json({ rules: await exportRules(config.root, body.ids) });
       } catch (error) {
         return fail(ctx, error, "\u65E0\u6CD5\u5BFC\u51FA\u89C4\u5219\u3002", "EXPORT_FAILED");
+      }
+    }
+  });
+  ctx.connection.fetch.register({
+    path: "/api/taichi-dsh-media/sources/test",
+    methods: ["POST"],
+    requestBody: "buffered",
+    async fetch(request) {
+      try {
+        const body = await readJson(request);
+        return json(await testSources(config.root, body));
+      } catch (error) {
+        return fail(ctx, error, "\u65E0\u6CD5\u6D4B\u8BD5\u8FD9\u4E9B\u6E90\u3002", "TEST_FAILED");
       }
     }
   });
@@ -1202,12 +1728,16 @@ function fail(ctx, error, fallback, code = "") {
 }
 export {
   Config,
+  TAICHI_MEDIA_SKILL,
+  TAICHI_MEDIA_SKILL_CONTENT,
+  TAICHI_MEDIA_SKILL_DESCRIPTION,
+  TAICHI_MEDIA_SKILL_NAME,
   apply,
   batchSources,
+  buildMediaImportToolResult,
   deleteSource,
   exportRules,
   importSources,
-  inject,
   listSources,
   loadChapters,
   loadContent,
@@ -1218,9 +1748,13 @@ export {
   readLibrary,
   readSettings,
   readStoredRule,
+  registerMediaAgentSkill,
+  registerMediaAgentTools,
+  runMediaImportTool,
   searchCatalog,
   setSourceEnabled,
   setSourceKind,
+  testSources,
   updateLibrary,
   writeSettings
 };

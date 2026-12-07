@@ -1,6 +1,7 @@
 import React from 'react'
+import { Input } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useLocale } from '../locale-context.tsx'
-import type { FontSize, MediaSettings, ReadingBackground, SearchScope, Shell } from '../types.ts'
+import type { FontSize, LineHeight, ContentWidth, MediaSettings, ReadingBackground, SearchScope, Shell } from '../types.ts'
 import { KIND_KEY } from '../types.ts'
 import { Fault, FixedTabs } from '../ui.tsx'
 
@@ -10,6 +11,11 @@ export function SettingsPage({ shell }: { shell: Shell }) {
   const { t } = useLocale()
   const { settings } = shell
   const [error, setError] = React.useState<string | null>(null)
+  const [testKeyword, setTestKeyword] = React.useState(settings.testKeyword)
+
+  React.useEffect(() => {
+    setTestKeyword(settings.testKeyword)
+  }, [settings.testKeyword])
 
   async function patch(next: Partial<MediaSettings>) {
     setError(null)
@@ -18,6 +24,12 @@ export function SettingsPage({ shell }: { shell: Shell }) {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     }
+  }
+
+  async function commitTestKeyword() {
+    const next = testKeyword.trim()
+    if (next === settings.testKeyword) return
+    await patch({ testKeyword: next })
   }
 
   const scopeOptions: Array<{ value: SearchScope, label: string }> = [
@@ -40,6 +52,18 @@ export function SettingsPage({ shell }: { shell: Shell }) {
     { value: 'dark', label: t('settingsBgDark') }
   ]
 
+  const widthOptions: Array<{ value: ContentWidth, label: string }> = [
+    { value: 'narrow', label: t('settingsWidthNarrow') },
+    { value: 'regular', label: t('settingsWidthRegular') },
+    { value: 'wide', label: t('settingsWidthWide') }
+  ]
+
+  const lineOptions: Array<{ value: LineHeight, label: string }> = [
+    { value: 'compact', label: t('settingsLineCompact') },
+    { value: 'normal', label: t('settingsLineNormal') },
+    { value: 'relaxed', label: t('settingsLineRelaxed') }
+  ]
+
   const rateValue = String(settings.playbackRate) as typeof RATES[number]
   const rateOptions = RATES.map(rate => ({
     value: rate,
@@ -54,6 +78,7 @@ export function SettingsPage({ shell }: { shell: Shell }) {
           <div className="tdm-settings__row">
             <span>{t('settingsConcurrency', { value: settings.concurrency })}</span>
             <input
+              className="tdm-range"
               aria-label={t('settingsConcurrencyLabel')}
               type="range"
               min={1}
@@ -72,6 +97,23 @@ export function SettingsPage({ shell }: { shell: Shell }) {
               options={scopeOptions}
               onChange={value => void patch({ defaultSearchKind: value })}
             />
+          </div>
+          <div className="tdm-settings__row tdm-settings__row--stack">
+            <span>{t('settingsTestKeyword')}</span>
+            <Input
+              className="tdm-field tdm-field--line"
+              value={testKeyword}
+              placeholder={t('settingsTestKeywordPlaceholder')}
+              aria-label={t('settingsTestKeywordLabel')}
+              onChange={event => setTestKeyword(event.target.value)}
+              onBlur={() => void commitTestKeyword()}
+              onKeyDown={event => {
+                if (event.key === 'Enter') {
+                  event.currentTarget.blur()
+                }
+              }}
+            />
+            <p className="tdm-muted tdm-settings__hint">{t('settingsTestKeywordHint')}</p>
           </div>
         </fieldset>
 
@@ -95,6 +137,26 @@ export function SettingsPage({ shell }: { shell: Shell }) {
               value={settings.readingBackground}
               options={backgroundOptions}
               onChange={value => void patch({ readingBackground: value })}
+            />
+          </div>
+          <div className="tdm-settings__row">
+            <span>{t('settingsLineHeight')}</span>
+            <FixedTabs
+              id="tdm-settings-line"
+              label={t('settingsLineHeight')}
+              value={settings.lineHeight}
+              options={lineOptions}
+              onChange={value => void patch({ lineHeight: value })}
+            />
+          </div>
+          <div className="tdm-settings__row">
+            <span>{t('settingsContentWidth')}</span>
+            <FixedTabs
+              id="tdm-settings-width"
+              label={t('settingsContentWidth')}
+              value={settings.contentWidth}
+              options={widthOptions}
+              onChange={value => void patch({ contentWidth: value })}
             />
           </div>
         </fieldset>

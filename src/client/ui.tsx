@@ -19,17 +19,22 @@ export function Cover({
   title,
   width,
   height,
-  className
+  className,
+  fluid = false
 }: {
   src: string
   title: string
   width: number
   height: number
   className?: string
+  fluid?: boolean
 }) {
   const { t } = useLocale()
   return (
-    <div className={className ? `tdm-cover ${className}` : 'tdm-cover'} style={{ width, height }}>
+    <div
+      className={['tdm-cover', fluid ? 'tdm-cover--fluid' : '', className || ''].filter(Boolean).join(' ')}
+      style={fluid ? undefined : { width, height }}
+    >
       {src ? (
         <img alt="" src={src} />
       ) : (
@@ -43,7 +48,13 @@ export function Cover({
 
 export function Spinner({ size = 16, label }: { size?: number, label?: string }) {
   return (
-    <span className="tdm-spin" aria-hidden={label ? undefined : true} aria-label={label} role={label ? 'status' : undefined}>
+    <span
+      className="tdm-spin"
+      style={{ width: size, height: size }}
+      aria-hidden={label ? undefined : true}
+      aria-label={label}
+      role={label ? 'status' : undefined}
+    >
       <IconLoadingOutlineRegular size={size} />
     </span>
   )
@@ -431,8 +442,8 @@ export function ResumeMark({ label }: { label: string }) {
   )
 }
 
-export function readingBackgroundClass(mode: 'default' | 'soft' | 'dark'): string {
-  if (mode === 'soft') return 'tdm-root--bg-soft'
-  if (mode === 'dark') return 'tdm-root--bg-dark'
+export function readerSurfaceClass(mode: 'default' | 'soft' | 'dark'): string {
+  if (mode === 'soft') return 'tdm-reader-surface--soft'
+  if (mode === 'dark') return 'tdm-reader-surface--dark'
   return ''
 }

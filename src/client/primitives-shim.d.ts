@@ -118,7 +118,7 @@ declare module '@deepseek-ai/dsh-client-ui-primitives' {
   export function IconMicrophoneOutlineRegular(props: { size?: number, className?: string }): React.JSX.Element
   export function IconCodeOutlineRegular(props: { size?: number, className?: string }): React.JSX.Element
   export function IconChevronLeftOutlineRegular(props: { size?: number, className?: string }): React.JSX.Element
-  export function IconNewChatOutlineRegular(props: { size?: number, className?: string }): React.JSX.Element
+  export function IconSparkleRegular(props: { size?: number, className?: string }): React.JSX.Element
   export function IconTrashOutlineRegular(props: { size?: number, className?: string }): React.JSX.Element
   export function IconLoadingOutlineRegular(props: { size?: number, className?: string }): React.JSX.Element
   export function IconWarningOutlineRegular(props: { size?: number, className?: string }): React.JSX.Element

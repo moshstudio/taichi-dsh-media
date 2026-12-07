@@ -1,12 +1,14 @@
 import Schema from '@deepseek-ai/schemastery'
-import { loadChapters, loadContent, loadDiscover, loadDiscoverMap, searchCatalog } from '../src/server/catalog.ts'
+import { registerMediaAgentSkill } from '../src/server/agent-skill.ts'
+import { registerMediaAgentTools } from '../src/server/agent-tools.ts'
+import { loadChapters, loadContent, loadDiscover, loadDiscoverMap, searchCatalog, testSources } from '../src/server/catalog.ts'
 import { ImportError, batchSources, deleteSource, exportRules, importSources, isMediaKind, listSources, readStoredRule, setSourceEnabled, setSourceKind } from '../src/server/sources.ts'
 import { readLibrary, updateLibrary } from '../src/server/library.ts'
 import { proxyMedia } from '../src/server/media.ts'
 import { readSettings, writeSettings } from '../src/server/settings.ts'
 
 export const name = 'taichi-dsh-media'
-export const inject = ['connection']
+// Match oil-creator: do not hard-inject host seams; soft-inject each capability.
 export const Config = Schema.object({
   root: Schema.string().required()
 })
@@ -14,12 +16,46 @@ export const Config = Schema.object({
 const MAX_BODY = 8_000_000
 
 type MediaConfig = { root: string }
-type FetchContext = {
-  connection: { fetch: { register: (route: unknown) => void } }
-  logger?: { warn?: (...args: unknown[]) => void }
+
+type HostContext = {
+  inject: (deps: string[], callback: (scoped: Record<string, unknown>) => void) => void
+  logger?: { warn?: (...args: unknown[]) => void; info?: (...args: unknown[]) => void }
 }
 
-export function apply(ctx: FetchContext, config: MediaConfig) {
+type FetchContext = HostContext & {
+  connection: { fetch: { register: (route: unknown) => void } }
+}
+
+export function apply(ctx: HostContext, config: MediaConfig) {
+  // Same soft-inject pattern as oil-oil/dsh-oil-creator host entry.
+  ctx.inject(['skills'], scoped => {
+    try {
+      registerMediaAgentSkill(scoped as Parameters<typeof registerMediaAgentSkill>[0])
+      ctx.logger?.info?.('taichi-dsh-media: registered skill taichi-media')
+    } catch (error) {
+      ctx.logger?.warn?.(
+        'taichi-dsh-media: skill registration failed: %s',
+        error instanceof Error ? error.message : String(error)
+      )
+    }
+  })
+  ctx.inject(['tools'], scoped => {
+    try {
+      registerMediaAgentTools(scoped as Parameters<typeof registerMediaAgentTools>[0], config.root)
+      ctx.logger?.info?.('taichi-dsh-media: registered tool taichi_media_import_sources')
+    } catch (error) {
+      ctx.logger?.warn?.(
+        'taichi-dsh-media: tool registration failed: %s',
+        error instanceof Error ? error.message : String(error)
+      )
+    }
+  })
+  ctx.inject(['connection'], scoped => {
+    registerMediaRoutes(scoped as FetchContext, config)
+  })
+}
+
+function registerMediaRoutes(ctx: FetchContext, config: MediaConfig) {
   ctx.connection.fetch.register({
     path: '/api/taichi-dsh-media/sources',
     methods: ['GET'],
@@ -143,6 +179,20 @@ export function apply(ctx: FetchContext, config: MediaConfig) {
         return json({ rules: await exportRules(config.root, body.ids) })
       } catch (error) {
         return fail(ctx, error, '无法导出规则。', 'EXPORT_FAILED')
+      }
+    }
+  })
+
+  ctx.connection.fetch.register({
+    path: '/api/taichi-dsh-media/sources/test',
+    methods: ['POST'],
+    requestBody: 'buffered',
+    async fetch(request: BodyRequest) {
+      try {
+        const body = await readJson(request)
+        return json(await testSources(config.root, body))
+      } catch (error) {
+        return fail(ctx, error, '无法测试这些源。', 'TEST_FAILED')
       }
     }
   })
@@ -334,6 +384,7 @@ export {
   deleteSource,
   proxyMedia,
   searchCatalog,
+  testSources,
   loadDiscoverMap,
   loadDiscover,
   loadChapters,
@@ -343,3 +394,17 @@ export {
   readSettings,
   writeSettings
 }
+
+export {
+  TAICHI_MEDIA_SKILL,
+  TAICHI_MEDIA_SKILL_CONTENT,
+  TAICHI_MEDIA_SKILL_DESCRIPTION,
+  TAICHI_MEDIA_SKILL_NAME,
+  registerMediaAgentSkill
+} from '../src/server/agent-skill.ts'
+
+export {
+  buildMediaImportToolResult,
+  registerMediaAgentTools,
+  runMediaImportTool
+} from '../src/server/agent-tools.ts'

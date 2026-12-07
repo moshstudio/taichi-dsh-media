@@ -210,7 +210,7 @@ export function MediaPlayer({
       <article className="tdm-page tdm-page--listen">
         <div className="tdm-audio-hero">
           <Cover src={work.cover} title={work.name || t('audioFallbackInitial')} width={180} height={180} />
-          <h2 className="tdm-section-title" style={{ fontSize: 18 }}>{chapter?.name || work.name}</h2>
+          <h2 className="tdm-immerse-title">{chapter?.name || work.name}</h2>
           <p className="tdm-muted" style={{ margin: 0 }}>
             {[work.name, work.author, work.sourceName].filter(Boolean).join(' · ')}
           </p>
@@ -255,7 +255,7 @@ export function MediaPlayer({
     <article className="tdm-page tdm-page--watch">
       <div className="tdm-player-layout tdm-player-layout--video">
         <div className="tdm-player-main">
-          <h2 className="tdm-section-title" style={{ fontSize: 18 }}>{chapter?.name || work.name}</h2>
+          <h2 className="tdm-immerse-title">{chapter?.name || work.name}</h2>
           {error ? <Fault>{error}</Fault> : null}
           {items === null && !error ? <StateView tone="loading" label={t('mediaLoading')} /> : null}
           {items && items.length === 0 ? <StateView tone="empty" label={t('mediaEmpty')} /> : null}

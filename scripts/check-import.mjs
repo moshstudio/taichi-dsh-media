@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { encodeRule } from '@any-reader/rule-utils'
-import { deleteSource, exportRules, importSources, listSources, setSourceEnabled, setSourceKind } from '../dsh/index.js'
+import { deleteSource, exportRules, importSources, listSources, setSourceEnabled, setSourceKind, testSources } from '../dsh/index.js'
 
 const root = await mkdtemp(join(tmpdir(), 'duoyue-'))
 
@@ -11,7 +11,7 @@ try {
   const novel = JSON.stringify({
     id: 'novel-1',
     name: '示例小说',
-    host: 'https://example.com',
+    host: 'https://novel.example.com',
     contentType: 1,
     author: '甲'
   })
@@ -23,14 +23,14 @@ try {
   const gallery = JSON.stringify({
     id: 'wall-1',
     name: '示例壁纸',
-    host: 'https://example.com',
+    host: 'https://wall.example.com',
     contentType: 0,
     group: '壁纸'
   })
   const savedGallery = await importSources(root, gallery, {})
   assert.equal(savedGallery.saved[0].kind, 'manga')
 
-  const missing = JSON.stringify({ id: 'plain-1', name: '未标类型', host: 'https://example.com' })
+  const missing = JSON.stringify({ id: 'plain-1', name: '未标类型', host: 'https://audio.example.com' })
   const needsKind = await importSources(root, missing, {})
   assert.equal(needsKind.needsKind, true)
   assert.equal(needsKind.saved.length, 0)
@@ -42,7 +42,7 @@ try {
   const scripted = JSON.stringify({
     id: 'js-1',
     name: '脚本源',
-    host: 'https://example.com',
+    host: 'https://video.example.com',
     contentType: 2,
     searchUrl: '@js:keyword'
   })
@@ -56,9 +56,9 @@ try {
   const browser = JSON.stringify({
     id: 'web-1',
     name: '浏览器源',
-    host: 'https://example.com',
+    host: 'https://web.example.com',
     contentType: 0,
-    searchUrl: '@web:https://example.com'
+    searchUrl: '@web:https://web.example.com'
   })
   const marked = await importSources(root, browser, {})
   assert.equal(marked.saved[0].browserRequired, true)
@@ -66,13 +66,13 @@ try {
   assert.equal(marked.needsConfirm, false)
 
   const rejected = await importSources(root, JSON.stringify({
-    id: 'rss-1', name: '订阅', host: 'https://example.com', contentType: 4
+    id: 'rss-1', name: '订阅', host: 'https://rss.example.com', contentType: 4
   }), {})
   assert.equal(rejected.saved.length, 0)
   assert.match(rejected.rejected[0].reason, /不支持/)
 
   const more = await importSources(root, JSON.stringify({
-    id: 'more-1', name: '更多小说', host: 'https://example.com', contentType: 5
+    id: 'more-1', name: '更多小说', host: 'https://more.example.com', contentType: 5
   }), {})
   assert.equal(more.saved[0].kind, 'novel')
   assert.equal(JSON.parse(await readFile(join(root, 'rules', 'more-1.json'), 'utf8')).contentType, 5)
@@ -84,7 +84,7 @@ try {
   const encoded = encodeRule({
     id: 'eso-1',
     name: '压缩漫画',
-    host: 'https://example.com',
+    host: 'https://eso.example.com',
     contentType: 0
   })
   const decoded = await importSources(root, encoded, {})
@@ -92,7 +92,7 @@ try {
   assert.equal(decoded.saved[0].kind, 'manga')
 
   const { createServer } = await import('node:http')
-  const hosted = JSON.stringify({ id: 'from-url', name: '链接导入', host: 'https://example.com', contentType: 1 })
+  const hosted = JSON.stringify({ id: 'from-url', name: '链接导入', host: 'https://from-url.example.com', contentType: 1 })
   const server = createServer((_req, response) => {
     response.writeHead(200, { 'content-type': 'application/json' })
     response.end(hosted)
@@ -110,9 +110,9 @@ try {
   await assert.rejects(importSources(root, 'ftp://example.com/rules.json', {}), /格式不支持/)
 
   const mixed = JSON.stringify([
-    { id: 'ok-1', name: '正常小说', host: 'https://example.com', contentType: 1 },
+    { id: 'ok-1', name: '正常小说', host: 'https://ok1.example.com', contentType: 1 },
     'not-a-rule',
-    { id: 'ok-2', name: '正常漫画', host: 'https://example.com', contentType: 0 }
+    { id: 'ok-2', name: '正常漫画', host: 'https://ok2.example.com', contentType: 0 }
   ])
   const soft = await importSources(root, mixed, {})
   assert.equal(soft.saved.length, 2)
@@ -120,31 +120,55 @@ try {
   assert.match(soft.rejected[0].reason, /不是亦搜规则/)
 
   const held = JSON.stringify([
-    { id: 'keep-1', name: '保留', host: 'https://example.com', contentType: 1 },
-    { id: 'need-kind', name: '缺类型', host: 'https://example.com' },
-    { id: 'need-js', name: '待确认', host: 'https://example.com', contentType: 2, searchUrl: '@js:return []' }
+    { id: 'keep-1', name: '保留', host: 'https://keep.example.com', contentType: 1 },
+    { id: 'need-kind', name: '缺类型', host: 'https://need-kind.example.com' },
+    { id: 'need-js', name: '待确认', host: 'https://need-js.example.com', contentType: 2, searchUrl: '@js:return []' }
   ])
   const partial = await importSources(root, held, {})
-  assert.equal(partial.saved.length, 1)
-  assert.equal(partial.saved[0].id, 'keep-1')
+  assert.equal(partial.saved.length, 0)
   assert.equal(partial.needsKind, true)
   assert.equal(partial.needsConfirm, true)
   assert.equal(partial.updated, 0)
+  await assert.rejects(readFile(join(root, 'rules', 'keep-1.json'), 'utf8'))
+  const finished = await importSources(root, held, { kind: 'novel', confirmed: true })
+  assert.equal(finished.saved.length, 3)
+  assert.equal(finished.needsKind, false)
+  assert.equal(finished.needsConfirm, false)
 
   const replaced = await importSources(root, JSON.stringify({
-    id: 'keep-1', name: '保留', host: 'https://example.com', contentType: 1
+    id: 'keep-1', name: '保留', host: 'https://keep.example.com', contentType: 1
   }), {})
   assert.equal(replaced.preview[0].replacing, true)
+  assert.equal(replaced.preview[0].willAdd, false)
   assert.equal(replaced.updated, 1)
 
+  // No id, but host+kind already exists as plain-1 (audio) → update, do not create another.
   const fresh = await importSources(root, JSON.stringify({
-    name: '没有编号', host: 'https://example.com', contentType: 3
+    name: '没有编号', host: 'https://audio.example.com/', contentType: 3
   }), {})
-  assert.equal(fresh.preview[0].willAdd, true)
-  assert.equal(fresh.updated, 0)
+  assert.equal(fresh.preview[0].willAdd, false)
+  assert.equal(fresh.preview[0].replacing, true)
+  assert.equal(fresh.updated, 1)
+  assert.equal(fresh.saved[0].id, 'plain-1')
+
+  // Different explicit id, same host+kind as novel-1 → reuse novel-1, avoid duplicates.
+  const freshId = await importSources(root, JSON.stringify({
+    id: 'brand-new', name: '新编号', host: 'https://novel.example.com/', contentType: 1
+  }), {})
+  assert.equal(freshId.preview[0].willAdd, false)
+  assert.equal(freshId.preview[0].replacing, true)
+  assert.equal(freshId.saved[0].id, 'novel-1')
+  assert.equal(freshId.updated, 1)
+
+  // Truly new host → create.
+  const anotherHost = await importSources(root, JSON.stringify({
+    id: 'other-1', name: '另一站', host: 'https://other.example.com', contentType: 1
+  }), {})
+  assert.equal(anotherHost.preview[0].willAdd, true)
+  assert.equal(anotherHost.saved[0].id, 'other-1')
 
   const bom = await importSources(root, `\uFEFF${JSON.stringify({
-    id: 'bom-1', name: 'BOM', host: 'https://example.com', contentType: 0
+    id: 'bom-1', name: 'BOM', host: 'https://bom.example.com', contentType: 0
   })}`, {})
   assert.equal(bom.saved[0].id, 'bom-1')
 
@@ -158,6 +182,12 @@ try {
   await assert.rejects(deleteSource(root, 'novel-1'))
   assert.equal((await listSources(root)).some(source => source.id === 'novel-1'), true)
   await rm(join(root, 'rules', 'novel-1.json'), { recursive: true })
+
+  const probed = await testSources(root, { ids: ['novel-1', 'web-1'], keyword: 'demo' })
+  assert.equal(probed.results.length, 2)
+  assert.ok(['ok', 'fail', 'skip'].includes(probed.results.find(item => item.id === 'novel-1').status))
+  assert.equal(probed.results.find(item => item.id === 'web-1').status, 'skip')
+  await assert.rejects(testSources(root, { ids: [] }), /指定/)
 
   const sources = await listSources(root)
   assert.equal(sources.some(source => source.kind === 'image'), false)

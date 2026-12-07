@@ -1,0 +1,176 @@
+import { testSources, type SourceTestResult } from './catalog.ts'
+import { importSources, isMediaKind, type ImportOutcome, type MediaKind } from './sources.ts'
+
+export type MediaImportPublic = Omit<ImportOutcome, 'ready'>
+
+export interface MediaImportToolResult {
+  import: MediaImportPublic
+  tested: boolean
+  tests: SourceTestResult[]
+  summary: string
+}
+
+type ToolsHost = {
+  tools: {
+    register: (tool: unknown, options?: unknown) => () => void
+  }
+}
+
+/**
+ * Register the import+auto-test tool.
+ *
+ * Builds a registry-ready ToolDefinition in-process. Do not `import('@deepseek-ai/dsh-tools')`
+ * here: linked Profile installs resolve modules from this package's physical directory, where
+ * host peer packages are not visible, so that import fails and registration is silently skipped.
+ */
+export function registerMediaAgentTools(ctx: ToolsHost, root: string): () => void {
+  return ctx.tools.register({
+    name: 'taichi_media_import_sources',
+    description:
+      '把书籍、漫画、影视或音频的亦搜规则写入多阅，保存后自动测源并返回明细。text 是规则 JSON、数组、eso:// 或规则文件地址；网站首页要先写成规则再传入。',
+    parameters: {
+      type: 'object',
+      properties: {
+        text: {
+          type: 'string',
+          description: '亦搜规则：JSON、JSON 数组、eso://，或规则文件的下载地址。网站首页要先写成规则 JSON。'
+        },
+        kind: {
+          type: 'string',
+          enum: ['manga', 'novel', 'video', 'audio'],
+          description: '四类之一：manga 漫画，novel 书籍，video 影视，audio 音频。规则没有 contentType 时必填。'
+        },
+        confirmed: {
+          type: 'boolean',
+          description: '规则含 @js: 或 loadJs 时，用户同意后才传 true。'
+        },
+        keyword: {
+          type: 'string',
+          description: '测源关键词；省略则用多阅设置里的测试词。'
+        }
+      },
+      required: ['text'],
+      additionalProperties: false
+    },
+    output: {
+      schema: { type: 'string' },
+      render: (_args: unknown, value: string) => [{ type: 'text', text: value }]
+    },
+    timeoutMs: 120_000,
+    isConcurrencySafe: () => false,
+    presentCall: (args: Record<string, unknown>) => ({
+      card: 'generic',
+      kind: 'execute',
+      title: '导入多阅源',
+      rawInput: args
+    }),
+    async execute(args: {
+      text: string
+      kind?: string
+      confirmed?: boolean
+      keyword?: string
+    }) {
+      const result = await runMediaImportTool(root, args)
+      return JSON.stringify(result, null, 2)
+    }
+  })
+}
+
+/** Shared import → optional auto-test path used by the tool and unit checks. */
+export async function runMediaImportTool(root: string, args: {
+  text: string
+  kind?: string
+  confirmed?: boolean
+  keyword?: string
+}): Promise<MediaImportToolResult> {
+  const kind = normalizeKind(args.kind)
+  const outcome = await importSources(root, args.text, {
+    kind,
+    confirmed: args.confirmed === true
+  })
+  const { ready: _ready, ...publicImport } = outcome
+  if (outcome.needsKind || outcome.needsConfirm || outcome.saved.length === 0) {
+    return buildMediaImportToolResult(outcome, null)
+  }
+
+  try {
+    const tested = await testSources(root, {
+      ids: outcome.saved.map(source => source.id),
+      keyword: typeof args.keyword === 'string' ? args.keyword : undefined
+    })
+    return buildMediaImportToolResult(outcome, tested.results)
+  } catch (error) {
+    const message = error instanceof Error && error.message ? error.message : '自动测源失败。'
+    return buildMediaImportToolResult(outcome, null, message)
+  }
+}
+
+/** Pure helper for tests: strip ready and build the agent-facing payload. */
+export function buildMediaImportToolResult(
+  outcome: ImportOutcome,
+  tests: SourceTestResult[] | null,
+  testError?: string
+): MediaImportToolResult {
+  const { ready: _ready, ...publicImport } = outcome
+  if (outcome.needsKind || outcome.needsConfirm || outcome.saved.length === 0) {
+    return {
+      import: publicImport,
+      tested: false,
+      tests: [],
+      summary: summarizeGate(publicImport)
+    }
+  }
+  if (tests) {
+    return {
+      import: publicImport,
+      tested: true,
+      tests,
+      summary: summarizeTests(publicImport, tests)
+    }
+  }
+  return {
+    import: publicImport,
+    tested: false,
+    tests: [],
+    summary: `已导入 ${outcome.saved.length} 个源，但自动测源失败：${testError || '未知错误'}。请根据 import.saved 检查规则后重试导入。`
+  }
+}
+
+function normalizeKind(value: unknown): MediaKind | null {
+  if (value == null || value === '') return null
+  if (!isMediaKind(value)) throw new Error('kind 必须是 manga、novel、video 或 audio。')
+  return value
+}
+
+function summarizeGate(outcome: MediaImportPublic) {
+  if (outcome.needsKind) {
+    return '未落盘：缺少类型。请向用户确认 manga / novel / video / audio，然后带 kind 重试。'
+  }
+  if (outcome.needsConfirm) {
+    return '未落盘：规则含脚本（@js: 或 loadJs）。向用户说明风险，明确同意后再带 confirmed: true 重试。'
+  }
+  if (outcome.rejected.length > 0 && outcome.saved.length === 0) {
+    const reasons = outcome.rejected.map(item => `${item.name}: ${item.reason}`).join('；')
+    return `未保存任何源。拒绝原因：${reasons}`
+  }
+  return '未保存任何源。请检查 text 是否为有效的亦搜规则 JSON（内容站主页 URL 不能直接作为 text）。'
+}
+
+function summarizeTests(outcome: MediaImportPublic, tests: SourceTestResult[]) {
+  const ok = tests.filter(item => item.status === 'ok').length
+  const fail = tests.filter(item => item.status === 'fail').length
+  const skip = tests.filter(item => item.status === 'skip').length
+  const lines = [
+    `已导入 ${outcome.saved.length} 个源（更新 ${outcome.updated}），自动测源：ok=${ok} fail=${fail} skip=${skip}。`
+  ]
+  for (const item of tests.filter(entry => entry.status === 'fail')) {
+    lines.push(`- fail ${item.id} [${item.stage || 'unknown'}] ${item.message || '无详情'}`)
+  }
+  for (const item of tests.filter(entry => entry.status === 'skip')) {
+    lines.push(`- skip ${item.id} [${item.stage || 'unknown'}] ${item.message || '无详情'}`)
+  }
+  if (fail > 0) {
+    lines.push('请根据 stage/message 改正规则 JSON 后再次调用本工具（相同 id，或相同 host+类型，会更新已有源）。')
+  }
+  return lines.join('\n')
+}

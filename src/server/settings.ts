@@ -5,26 +5,36 @@ import { ImportError, isMediaKind, type MediaKind } from './import-rule.ts'
 export type SearchScope = 'all' | MediaKind
 export type FontSize = 'small' | 'medium' | 'large'
 export type ReadingBackground = 'default' | 'soft' | 'dark'
+export type LineHeight = 'compact' | 'normal' | 'relaxed'
+export type ContentWidth = 'narrow' | 'regular' | 'wide'
 
 export interface MediaSettings {
   concurrency: number
   defaultSearchKind: SearchScope
   fontSize: FontSize
   readingBackground: ReadingBackground
+  lineHeight: LineHeight
+  contentWidth: ContentWidth
   playbackRate: number
+  testKeyword: string
 }
 
 const FILE = 'settings.json'
 const RATES = [0.75, 1, 1.25, 1.5, 2]
 const FONTS: FontSize[] = ['small', 'medium', 'large']
 const BACKGROUNDS: ReadingBackground[] = ['default', 'soft', 'dark']
+const LINE_HEIGHTS: LineHeight[] = ['compact', 'normal', 'relaxed']
+const WIDTHS: ContentWidth[] = ['narrow', 'regular', 'wide']
 
 export const DEFAULT_SETTINGS: MediaSettings = {
   concurrency: 4,
   defaultSearchKind: 'all',
   fontSize: 'medium',
   readingBackground: 'default',
-  playbackRate: 1
+  lineHeight: 'normal',
+  contentWidth: 'regular',
+  playbackRate: 1,
+  testKeyword: '测试'
 }
 
 export async function readSettings(root: string): Promise<MediaSettings> {
@@ -54,11 +64,19 @@ function sanitize(value: unknown): MediaSettings {
   const scope = record.defaultSearchKind
   const font = record.fontSize
   const background = record.readingBackground
+  const lineHeight = record.lineHeight
+  const contentWidth = record.contentWidth
+  const testKeyword = typeof record.testKeyword === 'string'
+    ? record.testKeyword.trim().slice(0, 40)
+    : DEFAULT_SETTINGS.testKeyword
   return {
     concurrency: Number.isInteger(concurrency) ? Math.min(8, Math.max(1, concurrency)) : DEFAULT_SETTINGS.concurrency,
     defaultSearchKind: scope === 'all' || isMediaKind(scope) ? scope : DEFAULT_SETTINGS.defaultSearchKind,
     fontSize: FONTS.includes(font as FontSize) ? font as FontSize : DEFAULT_SETTINGS.fontSize,
     readingBackground: BACKGROUNDS.includes(background as ReadingBackground) ? background as ReadingBackground : DEFAULT_SETTINGS.readingBackground,
-    playbackRate: RATES.includes(rate) ? rate : DEFAULT_SETTINGS.playbackRate
+    lineHeight: LINE_HEIGHTS.includes(lineHeight as LineHeight) ? lineHeight as LineHeight : DEFAULT_SETTINGS.lineHeight,
+    contentWidth: WIDTHS.includes(contentWidth as ContentWidth) ? contentWidth as ContentWidth : DEFAULT_SETTINGS.contentWidth,
+    playbackRate: RATES.includes(rate) ? rate : DEFAULT_SETTINGS.playbackRate,
+    testKeyword: testKeyword || DEFAULT_SETTINGS.testKeyword
   }
 }

@@ -22,10 +22,13 @@ const root = await mkdtemp(join(tmpdir(), 'duoyue-app-'))
 try {
   const defaults = await readSettings(root)
   assert.equal(defaults.concurrency, 4)
-  const saved = await writeSettings(root, { concurrency: 99, fontSize: 'large', playbackRate: 1.25, readingBackground: 'dark' })
+  const saved = await writeSettings(root, { concurrency: 99, fontSize: 'large', playbackRate: 1.25, readingBackground: 'dark', testKeyword: '  hello  ' })
   assert.equal(saved.concurrency, 8)
   assert.equal(saved.fontSize, 'large')
   assert.equal(saved.playbackRate, 1.25)
+  assert.equal(saved.testKeyword, 'hello')
+  const resetKeyword = await writeSettings(root, { testKeyword: '   ' })
+  assert.equal(resetKeyword.testKeyword, '测试')
   assert.equal(saved.readingBackground, 'dark')
   assert.equal((await readSettings(root)).defaultSearchKind, 'all')
 
@@ -69,34 +72,34 @@ try {
   await importSources(root, JSON.stringify({
     id: 'web-1',
     name: '浏览器源',
-    host: 'https://example.com',
+    host: 'https://web.example.com',
     contentType: 1,
-    searchUrl: '@web:https://example.com'
+    searchUrl: '@web:https://web.example.com'
   }), {})
   assert.equal((await listSources(root)).find(source => source.id === 'web-1').enabled, false)
   await setSourceEnabled(root, 'web-1', true)
   const blocked = await searchCatalog(root, { keyword: '测试' })
   assert.equal(blocked.groups.novel.length, 0)
   assert.equal(blocked.errors.some(error => /浏览器/.test(error.message)), false)
-  await assert.rejects(loadChapters(root, 'web-1', 'https://example.com/1'), /浏览器/)
+  await assert.rejects(loadChapters(root, 'web-1', 'https://web.example.com/1'), /浏览器/)
   await assert.rejects(loadChapters(root, 'missing', 'https://example.com/1'), /找不到/)
   await assert.rejects(proxyMedia(root, 'web-1', 'http://127.0.0.1/secret', null), /不能访问/)
 
   await importSources(root, JSON.stringify({
     id: 'plain-page',
     name: '普通小说',
-    host: 'https://example.com',
+    host: 'https://plain.example.com',
     contentType: 1,
-    searchUrl: 'https://example.com/search?q=$keyword',
-    chapterUrl: 'https://example.com/book'
+    searchUrl: 'https://plain.example.com/search?q=$keyword',
+    chapterUrl: 'https://plain.example.com/book'
   }), {})
   const secondPage = await searchCatalog(root, { keyword: '测试', page: 2 })
   assert.equal(secondPage.groups.novel.length, 0)
   assert.equal(secondPage.hasMore, false)
-  const laterChapters = await loadChapters(root, 'plain-page', 'https://example.com/book', 2)
+  const laterChapters = await loadChapters(root, 'plain-page', 'https://plain.example.com/book', 2)
   assert.deepEqual(laterChapters.chapters, [])
   assert.equal(laterChapters.hasMore, false)
-  const laterDiscover = await loadDiscover(root, 'plain-page', 'https://example.com/list', 2)
+  const laterDiscover = await loadDiscover(root, 'plain-page', 'https://plain.example.com/list', 2)
   assert.deepEqual(laterDiscover.items, [])
   assert.equal(laterDiscover.hasMore, false)
 

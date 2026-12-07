@@ -69,6 +69,7 @@ export function planImport(text: string, options: {
   kind?: MediaKind | null
   confirmed?: boolean
   existingIds?: ReadonlySet<string>
+  existingSources?: ReadonlyArray<{ id: string, host: string, kind: MediaKind }>
 }): ImportPlan {
   const { rules, rejected: parseRejected } = parseRuleText(text)
   if (rules.length === 0 && parseRejected.length === 0) {
@@ -83,6 +84,8 @@ export function planImport(text: string, options: {
   const chosen = options.kind ?? null
   const confirmed = options.confirmed === true
   const existingIds = options.existingIds
+  const existingByHostKind = hostKindIndex(options.existingSources)
+  const batchByHostKind = new Map<string, string>()
 
   if (rules.length === 0) {
     return { needsConfirm: false, needsKind: false, rejected, preview, ready }
@@ -108,6 +111,18 @@ export function planImport(text: string, options: {
     const rawId = stringField(raw.id)
     const safeId = isSafeRuleId(rawId)
     const kind = mapped ?? chosen
+    const resolvedId = kind === null
+      ? (safeId && existingIds?.has(rawId) ? rawId : null)
+      : resolveSourceId({
+        rawId,
+        safeId,
+        host,
+        kind,
+        existingIds,
+        existingByHostKind,
+        batchByHostKind
+      })
+    const replacing = Boolean(resolvedId && existingIds?.has(resolvedId))
     const item: ImportPreview = {
       name,
       kind,
@@ -115,8 +130,8 @@ export function planImport(text: string, options: {
       author,
       hasScript: flags.hasScript,
       browserRequired: flags.browserRequired,
-      replacing: safeId && (existingIds?.has(rawId) ?? false),
-      willAdd: !safeId
+      replacing,
+      willAdd: !replacing
     }
 
     if (kind === null) {
@@ -130,7 +145,9 @@ export function planImport(text: string, options: {
       continue
     }
 
-    const id = safeId ? rawId : randomUUID()
+    const id = resolvedId
+    const key = hostKindKey(host, kind)
+    if (key && !batchByHostKind.has(key)) batchByHostKind.set(key, id)
     const storedType = mapped === null ? KIND_CONTENT_TYPE[kind] : contentType
     try {
       const rule = createRule({ ...raw, id, contentType: storedType ?? KIND_CONTENT_TYPE[kind] })
@@ -152,6 +169,53 @@ export function planImport(text: string, options: {
   }
 
   return { needsConfirm, needsKind, rejected, preview, ready }
+}
+
+/** Same site + media kind maps to one library source; avoids duplicate creates from AI re-imports. */
+export function hostKindKey(host: string, kind: MediaKind): string {
+  const normalized = normalizeHost(host)
+  return normalized ? `${kind}:${normalized}` : ''
+}
+
+function hostKindIndex(sources: ReadonlyArray<{ id: string, host: string, kind: MediaKind }> | undefined) {
+  const index = new Map<string, string>()
+  for (const source of sources ?? []) {
+    const key = hostKindKey(source.host, source.kind)
+    if (key && !index.has(key)) index.set(key, source.id)
+  }
+  return index
+}
+
+function resolveSourceId(input: {
+  rawId: string
+  safeId: boolean
+  host: string
+  kind: MediaKind
+  existingIds?: ReadonlySet<string>
+  existingByHostKind: Map<string, string>
+  batchByHostKind: Map<string, string>
+}): string {
+  const key = hostKindKey(input.host, input.kind)
+  if (input.safeId && input.existingIds?.has(input.rawId)) return input.rawId
+  if (key) {
+    const fromBatch = input.batchByHostKind.get(key)
+    if (fromBatch) return fromBatch
+    const fromExisting = input.existingByHostKind.get(key)
+    if (fromExisting) return fromExisting
+  }
+  if (input.safeId) return input.rawId
+  return randomUUID()
+}
+
+function normalizeHost(host: string) {
+  const trimmed = host.trim()
+  if (!trimmed) return ''
+  try {
+    const url = new URL(/^[a-z][a-z0-9+.-]*:/i.test(trimmed) ? trimmed : `https://${trimmed}`)
+    return `${url.protocol}//${url.host}`.toLowerCase()
+  } catch {
+    return trimmed.toLowerCase().replace(/\/+$/, '')
+  }
 }
 
 function parseRuleText(text: string): { rules: Array<Record<string, unknown>>, rejected: ImportRejection[] } {

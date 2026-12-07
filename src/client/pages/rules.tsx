@@ -1,6 +1,7 @@
 import React from 'react'
 import {
   Button,
+  Input,
   IconTrashOutlineRegular,
   Modal,
   Switch
@@ -9,12 +10,25 @@ import { ApiError, api } from '../api.ts'
 import { useLocale } from '../locale-context.tsx'
 import type { MediaKind, Shell, SourceItem } from '../types.ts'
 import { KIND_KEY } from '../types.ts'
-import { EmptyState, FadeIn, Fault, FixedTabs, IconButton, SkeletonList, Spinner, StateView } from '../ui.tsx'
+import { EmptyState, FadeIn, Fault, IconButton, ScrollTabs, SkeletonList, Spinner, StateView } from '../ui.tsx'
 
 const KINDS: MediaKind[] = ['manga', 'novel', 'video', 'audio']
 const STATUSES = ['all', 'enabled', 'disabled', 'script', 'unsupported'] as const
+const TEST_STATUSES = ['test-ok', 'test-fail', 'test-skip'] as const
 
-type StatusFilter = typeof STATUSES[number]
+type StatusFilter = typeof STATUSES[number] | typeof TEST_STATUSES[number]
+
+type SourceTestStatus = 'ok' | 'fail' | 'skip' | 'running'
+
+type SourceTestResult = {
+  id: string
+  name: string
+  status: Exclude<SourceTestStatus, 'running'>
+  method?: 'search' | 'discover'
+  hits?: number
+  message?: string
+  ms: number
+}
 
 type ImportPreview = {
   name: string
@@ -56,13 +70,21 @@ export function RulesPage({ shell, active = true }: { shell: Shell, active?: boo
   const [importError, setImportError] = React.useState<string | null>(null)
   const [importBusy, setImportBusy] = React.useState(false)
   const [actionBusy, setActionBusy] = React.useState(false)
-  const [rowBusy, setRowBusy] = React.useState<string | null>(null)
+  const [busyIds, setBusyIds] = React.useState<ReadonlySet<string>>(() => new Set())
+  const [detailLoading, setDetailLoading] = React.useState(false)
+  const [kindBusy, setKindBusy] = React.useState(false)
   const [scriptOpen, setScriptOpen] = React.useState(false)
   const [importOpen, setImportOpen] = React.useState(false)
   const [selected, setSelected] = React.useState<string[]>([])
   const [deleteIds, setDeleteIds] = React.useState<string[] | null>(null)
   const [detail, setDetail] = React.useState<{ summary: SourceItem, rule: Record<string, unknown> | null } | null>(null)
+  const [testBusy, setTestBusy] = React.useState(false)
+  const [testResults, setTestResults] = React.useState<Record<string, SourceTestStatus | SourceTestResult> | null>(null)
   const importTouched = React.useRef(false)
+  const loadGen = React.useRef(0)
+  const detailGen = React.useRef(0)
+  const kindGen = React.useRef(0)
+  const testGen = React.useRef(0)
   const fileRef = React.useRef<HTMLInputElement>(null)
   const textRef = React.useRef<HTMLTextAreaElement>(null)
 
@@ -95,39 +117,66 @@ export function RulesPage({ shell, active = true }: { shell: Shell, active?: boo
   }, [t])
 
   const load = React.useCallback(() => {
-    let cancelled = false
+    const gen = ++loadGen.current
     api<{ sources: SourceItem[] }>('/sources')
       .then(body => {
-        if (cancelled) return
+        if (gen !== loadGen.current) return
         setSources(Array.isArray(body.sources) ? body.sources : [])
         setLoadError(null)
       })
       .catch(err => {
-        if (!cancelled) setLoadError(explain(err))
+        if (gen !== loadGen.current) return
+        setLoadError(explain(err))
       })
-    return () => { cancelled = true }
   }, [explain])
 
   React.useEffect(() => {
     if (!active) return
-    return load()
+    load()
   }, [active, load])
 
   React.useEffect(() => {
-    if (importTouched.current || sources === null) return
+    if (importTouched.current || sources === null || pending) return
     setImportOpen(sources.length === 0)
-  }, [sources])
+  }, [sources, pending])
 
   React.useEffect(() => {
     if (!sources) return
     const ids = new Set(sources.map(source => source.id))
     setSelected(current => current.filter(id => ids.has(id)))
+    setTestResults(current => {
+      if (!current) return current
+      let changed = false
+      const next: Record<string, SourceTestStatus | SourceTestResult> = {}
+      for (const [id, value] of Object.entries(current)) {
+        if (!ids.has(id)) {
+          changed = true
+          continue
+        }
+        next[id] = value
+      }
+      if (!changed && Object.keys(next).length === Object.keys(current).length) return current
+      return Object.keys(next).length > 0 ? next : null
+    })
   }, [sources])
+
+  React.useEffect(() => {
+    setSelected([])
+  }, [filter, status, query])
+
+  React.useEffect(() => {
+    if (!testResults && (TEST_STATUSES as readonly string[]).includes(status)) setStatus('all')
+  }, [testResults, status])
 
   function openImport() {
     importTouched.current = true
     setImportOpen(true)
     window.setTimeout(() => textRef.current?.focus(), 0)
+  }
+
+  function collapseImport() {
+    importTouched.current = true
+    setImportOpen(false)
   }
 
   function shownKind(item: ImportPreview): MediaKind | null {
@@ -147,6 +196,8 @@ export function RulesPage({ shell, active = true }: { shell: Shell, active?: boo
 
   async function submitImport(confirmed: boolean, sourceText = text) {
     const payload = sourceText.replace(/^\uFEFF/, '')
+    importTouched.current = true
+    setImportOpen(true)
     setText(payload)
     setImportBusy(true)
     setImportError(null)
@@ -156,7 +207,10 @@ export function RulesPage({ shell, active = true }: { shell: Shell, active?: boo
         body: JSON.stringify({ text: payload, kind: kind || undefined, confirmed })
       })
       const waiting = body.needsConfirm || body.needsKind
-      if (Array.isArray(body.sources)) setSources(body.sources)
+      if (Array.isArray(body.sources)) {
+        setSources(body.sources)
+        setLoadError(null)
+      }
       const updated = body.updated || 0
       const created = body.saved.length - updated
       if (body.saved.length > 0) {
@@ -174,15 +228,20 @@ export function RulesPage({ shell, active = true }: { shell: Shell, active?: boo
       } else {
         setPending(waiting || body.rejected.length > 0 ? body : null)
         setScriptOpen(Boolean(body.needsConfirm && !confirmed))
+        if (waiting || body.rejected.length > 0) setImportOpen(true)
       }
     } catch (err) {
       setImportError(explain(err))
+      setImportOpen(true)
     } finally {
       setImportBusy(false)
     }
   }
 
   async function runBatch(action: 'enable' | 'disable' | 'delete', ids: string[]) {
+    const singleName = ids.length === 1
+      ? ((sources || []).find(source => source.id === ids[0])?.name || ids[0])
+      : ''
     setActionBusy(true)
     try {
       const body = await api<{ sources: SourceItem[] }>('/sources/batch', {
@@ -190,11 +249,16 @@ export function RulesPage({ shell, active = true }: { shell: Shell, active?: boo
         body: JSON.stringify({ action, ids })
       })
       setSources(body.sources)
+      setLoadError(null)
       setSelected(current => current.filter(id => !ids.includes(id)))
       setDeleteIds(null)
       if (detail && ids.includes(detail.summary.id) && action === 'delete') setDetail(null)
-      const key = action === 'enable' ? 'rulesBatchEnabled' : action === 'disable' ? 'rulesBatchDisabled' : 'rulesBatchDeleted'
-      pushToast(t(key, { count: ids.length }), 'success')
+      if (action === 'delete' && ids.length === 1) {
+        pushToast(t('rulesDeleted', { name: singleName }), 'success')
+      } else {
+        const key = action === 'enable' ? 'rulesBatchEnabled' : action === 'disable' ? 'rulesBatchDisabled' : 'rulesBatchDeleted'
+        pushToast(t(key, { count: ids.length }), 'success')
+      }
     } catch (err) {
       pushToast(explain(err))
       load()
@@ -203,58 +267,178 @@ export function RulesPage({ shell, active = true }: { shell: Shell, active?: boo
     }
   }
 
-  async function toggle(source: SourceItem, enabled: boolean) {
-    setRowBusy(source.id)
-    setSources(current => (current || []).map(item => item.id === source.id ? { ...item, enabled } : item))
+  const patchSource = React.useCallback((id: string, patch: Partial<SourceItem>) => {
+    setSources(current => {
+      if (!current) return current
+      let changed = false
+      const next = current.map(item => {
+        if (item.id !== id) return item
+        const merged = { ...item, ...patch }
+        if (
+          merged.enabled === item.enabled
+          && merged.kind === item.kind
+          && merged.name === item.name
+          && merged.host === item.host
+          && merged.author === item.author
+          && merged.hasScript === item.hasScript
+          && merged.browserRequired === item.browserRequired
+        ) return item
+        changed = true
+        return merged
+      })
+      return changed ? next : current
+    })
+  }, [])
+
+  const markBusy = React.useCallback((id: string, busy: boolean) => {
+    setBusyIds(current => {
+      const has = current.has(id)
+      if (busy === has) return current
+      const next = new Set(current)
+      if (busy) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }, [])
+
+  const toggle = React.useCallback(async (source: SourceItem, enabled: boolean) => {
+    markBusy(source.id, true)
+    patchSource(source.id, { enabled })
     try {
       const body = await api<{ sources: SourceItem[] }>('/sources/enabled', {
         method: 'POST',
         body: JSON.stringify({ id: source.id, enabled })
       })
-      setSources(body.sources)
+      const confirmed = body.sources.find(item => item.id === source.id)
+      if (confirmed) patchSource(source.id, { enabled: confirmed.enabled })
+      else setSources(body.sources)
+      setLoadError(null)
     } catch (err) {
-      setSources(current => (current || []).map(item => item.id === source.id ? { ...item, enabled: !enabled } : item))
+      patchSource(source.id, { enabled: !enabled })
       pushToast(explain(err))
     } finally {
-      setRowBusy(null)
+      markBusy(source.id, false)
     }
-  }
+  }, [explain, markBusy, patchSource, pushToast])
 
-  async function openDetail(source: SourceItem) {
+  const selectSource = React.useCallback((id: string, next: boolean) => {
+    setSelected(current => {
+      const has = current.includes(id)
+      if (next === has) return current
+      return next ? [...current, id] : current.filter(item => item !== id)
+    })
+  }, [])
+
+  const requestDelete = React.useCallback((id: string) => {
+    setDeleteIds([id])
+  }, [])
+
+  const openDiscover = React.useCallback((source: SourceItem) => {
+    setDetail(null)
+    shell.openDiscover(source.kind, source.id)
+  }, [shell])
+
+  const runTest = React.useCallback(async (ids: string[]) => {
+    const unique = [...new Set(ids)]
+    if (unique.length === 0) {
+      pushToast(t('rulesTestNeedSelect'))
+      return
+    }
+    const gen = ++testGen.current
+    setTestBusy(true)
+    const merged: Record<string, SourceTestStatus | SourceTestResult> = {}
+    setTestResults(current => {
+      Object.assign(merged, current || {})
+      for (const id of unique) merged[id] = 'running'
+      return { ...merged }
+    })
+    try {
+      const chunks: string[][] = []
+      for (let index = 0; index < unique.length; index += 40) chunks.push(unique.slice(index, index + 40))
+      for (const chunk of chunks) {
+        if (gen !== testGen.current) return
+        const body = await api<{ results: SourceTestResult[] }>('/sources/test', {
+          method: 'POST',
+          body: JSON.stringify({ ids: chunk })
+        })
+        for (const result of body.results) merged[result.id] = result
+        setTestResults({ ...merged })
+      }
+      if (gen !== testGen.current) return
+      const values = unique.map(id => merged[id])
+      const ok = values.filter(item => typeof item === 'object' && item.status === 'ok').length
+      const fail = values.filter(item => typeof item === 'object' && item.status === 'fail').length
+      const skip = values.filter(item => typeof item === 'object' && item.status === 'skip').length
+      setSelected(unique.filter(id => {
+        const item = merged[id]
+        return typeof item === 'object' && (item.status === 'fail' || item.status === 'skip')
+      }))
+      pushToast(t('rulesTestDone', { ok, fail, skip }), 'success')
+    } catch (err) {
+      if (gen !== testGen.current) return
+      setTestResults(current => {
+        if (!current) return current
+        const next = { ...current }
+        for (const id of unique) {
+          if (next[id] === 'running') delete next[id]
+        }
+        return Object.keys(next).length > 0 ? next : null
+      })
+      pushToast(explain(err))
+    } finally {
+      if (gen === testGen.current) setTestBusy(false)
+    }
+  }, [explain, pushToast, t])
+
+  const clearTestResults = React.useCallback(() => {
+    testGen.current += 1
+    setTestBusy(false)
+    setTestResults(null)
+    setStatus(current => (TEST_STATUSES as readonly string[]).includes(current) ? 'all' : current)
+  }, [])
+
+  const openDetail = React.useCallback(async (source: SourceItem) => {
+    const gen = ++detailGen.current
     setDetail({ summary: source, rule: null })
-    setActionBusy(true)
+    setDetailLoading(true)
     try {
       const body = await api<{ summary: SourceItem, rule: Record<string, unknown> }>('/sources/rule', {
         method: 'POST',
         body: JSON.stringify({ id: source.id })
       })
+      if (gen !== detailGen.current) return
       setDetail(body)
     } catch (err) {
-      setDetail(null)
+      if (gen !== detailGen.current) return
+      setDetail(current => (current && current.summary.id === source.id ? null : current))
       pushToast(explain(err))
     } finally {
-      setActionBusy(false)
+      if (gen === detailGen.current) setDetailLoading(false)
     }
-  }
+  }, [explain, pushToast])
 
   async function changeKind(source: SourceItem, next: MediaKind) {
     if (next === source.kind) return
-    setActionBusy(true)
+    const gen = ++kindGen.current
+    setKindBusy(true)
     try {
       const body = await api<{ sources: SourceItem[] }>('/sources/kind', {
         method: 'POST',
         body: JSON.stringify({ id: source.id, kind: next })
       })
+      if (gen !== kindGen.current) return
       setSources(body.sources)
+      setLoadError(null)
       const updated = body.sources.find(item => item.id === source.id)
       setDetail(current => current && current.summary.id === source.id
         ? { ...current, summary: updated || { ...current.summary, kind: next }, rule: current.rule ? { ...current.rule, contentType: contentTypeOf(next) } : current.rule }
         : current)
       pushToast(t('rulesKindChanged', { name: source.name, kind: t(KIND_KEY[next]) }), 'success')
     } catch (err) {
+      if (gen !== kindGen.current) return
       pushToast(explain(err))
     } finally {
-      setActionBusy(false)
+      if (gen === kindGen.current) setKindBusy(false)
     }
   }
 
@@ -270,8 +454,11 @@ export function RulesPage({ shell, active = true }: { shell: Shell, active?: boo
       const link = document.createElement('a')
       link.href = url
       link.download = 'rules.json'
+      link.rel = 'noopener'
+      document.body.appendChild(link)
       link.click()
-      URL.revokeObjectURL(url)
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 2_000)
       pushToast(t('rulesExported', { count: body.rules.length }), 'success')
     } catch (err) {
       pushToast(explain(err))
@@ -291,6 +478,9 @@ export function RulesPage({ shell, active = true }: { shell: Shell, active?: boo
       setImportOpen(true)
       void submitImport(false, raw)
     }
+    reader.onerror = () => {
+      pushToast(t('rulesFileError'))
+    }
     reader.readAsText(file)
   }
 
@@ -301,11 +491,20 @@ export function RulesPage({ shell, active = true }: { shell: Shell, active?: boo
     return [source.name, source.host, source.author].some(value => (value || '').toLowerCase().includes(needle))
   })
   const kindMatched = searched.filter(source => filter === 'all' || source.kind === filter)
+  const testStatusOf = React.useCallback((id: string): SourceTestStatus | null => {
+    const value = testResults?.[id]
+    if (!value) return null
+    return typeof value === 'string' ? value : value.status
+  }, [testResults])
+
   const visible = kindMatched.filter(source => {
     if (status === 'enabled') return source.enabled
     if (status === 'disabled') return !source.enabled
     if (status === 'script') return source.hasScript
     if (status === 'unsupported') return source.browserRequired
+    if (status === 'test-ok') return testStatusOf(source.id) === 'ok'
+    if (status === 'test-fail') return testStatusOf(source.id) === 'fail'
+    if (status === 'test-skip') return testStatusOf(source.id) === 'skip'
     return true
   })
   const kindCounts = countBy(searched, source => source.kind)
@@ -316,43 +515,96 @@ export function RulesPage({ shell, active = true }: { shell: Shell, active?: boo
       label: t('rulesCountLabel', { label: t(KIND_KEY[item]), count: kindCounts[item] || 0 })
     }))
   ]
+  const testedIds = kindMatched.filter(source => {
+    const statusValue = testStatusOf(source.id)
+    return statusValue === 'ok' || statusValue === 'fail' || statusValue === 'skip'
+  })
   const statusCounts: Record<StatusFilter, number> = {
     all: kindMatched.length,
     enabled: kindMatched.filter(source => source.enabled).length,
     disabled: kindMatched.filter(source => !source.enabled).length,
     script: kindMatched.filter(source => source.hasScript).length,
-    unsupported: kindMatched.filter(source => source.browserRequired).length
+    unsupported: kindMatched.filter(source => source.browserRequired).length,
+    'test-ok': kindMatched.filter(source => testStatusOf(source.id) === 'ok').length,
+    'test-fail': kindMatched.filter(source => testStatusOf(source.id) === 'fail').length,
+    'test-skip': kindMatched.filter(source => testStatusOf(source.id) === 'skip').length
   }
   const statusLabels: Record<StatusFilter, string> = {
     all: t('rulesStatusAll'),
     enabled: t('rulesEnabled'),
     disabled: t('rulesDisabled'),
     script: t('rulesHasScript'),
-    unsupported: t('rulesUnsupported')
+    unsupported: t('rulesUnsupported'),
+    'test-ok': t('rulesTestOk'),
+    'test-fail': t('rulesTestFail'),
+    'test-skip': t('rulesTestSkip')
   }
-  const statusOptions = STATUSES.map(item => ({
-    value: item,
-    label: t('rulesCountLabel', { label: statusLabels[item], count: statusCounts[item] })
-  }))
+  const statusOptions = [
+    ...STATUSES.map(item => ({
+      value: item,
+      label: t('rulesCountLabel', { label: statusLabels[item], count: statusCounts[item] })
+    })),
+    ...(testResults ? TEST_STATUSES.map(item => ({
+      value: item,
+      label: t('rulesCountLabel', { label: statusLabels[item], count: statusCounts[item] })
+    })) : [])
+  ]
   const allVisibleSelected = visible.length > 0 && visible.every(source => selected.includes(source.id))
+  const someVisibleSelected = visible.some(source => selected.includes(source.id))
   const scriptItems = (pending?.preview || []).filter(item => item.hasScript)
   const deleteNames = (deleteIds || []).map(id => list.find(source => source.id === id)?.name || id)
+  const needsKindFirst = Boolean(pending?.needsKind && !kind)
+  const importDisabled = importBusy || text.trim() === '' || needsKindFirst
+  const testSummary = testResults
+    ? {
+      ok: Object.values(testResults).filter(item => typeof item === 'object' && item.status === 'ok').length,
+      fail: Object.values(testResults).filter(item => typeof item === 'object' && item.status === 'fail').length,
+      skip: Object.values(testResults).filter(item => typeof item === 'object' && item.status === 'skip').length,
+      running: Object.values(testResults).filter(item => item === 'running').length
+    }
+    : null
+  const unavailableIds = testedIds
+    .filter(source => {
+      const value = testStatusOf(source.id)
+      return value === 'fail' || value === 'skip'
+    })
+    .map(source => source.id)
+
+  const selectAllRef = React.useCallback((node: HTMLInputElement | null) => {
+    if (node) node.indeterminate = someVisibleSelected && !allVisibleSelected
+  }, [someVisibleSelected, allVisibleSelected])
 
   function kindPicker(id: string) {
     return (
-      <div className="tdm-tabs tdm-tabs--primary" role="tablist" aria-label={t('rulesKindGroup')} id={id}>
-        {KINDS.map(item => (
-          <button
-            key={item}
-            type="button"
-            role="tab"
-            aria-selected={kind === item}
-            className="tdm-tab tdm-tab--primary"
-            onClick={() => setKind(item)}
-          >
-            {t(KIND_KEY[item])}
-          </button>
-        ))}
+      <div className="tdm-kind-picker">
+        <span className="tdm-kind-picker__label" id={`${id}-label`}>{t('rulesKindGroup')}</span>
+        <div className="tdm-tabs tdm-tabs--primary" role="tablist" aria-labelledby={`${id}-label`} id={id}>
+          {KINDS.map((item, index) => (
+            <button
+              key={item}
+              type="button"
+              role="tab"
+              tabIndex={kind === item || (!kind && index === 0) ? 0 : -1}
+              aria-selected={kind === item}
+              className="tdm-tab tdm-tab--primary"
+              onClick={() => setKind(item)}
+              onKeyDown={event => {
+                if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
+                event.preventDefault()
+                const at = kind ? KINDS.indexOf(kind) : index
+                const next = event.key === 'ArrowRight'
+                  ? KINDS[(at + 1) % KINDS.length]
+                  : KINDS[(at - 1 + KINDS.length) % KINDS.length]
+                setKind(next)
+                const root = event.currentTarget.parentElement
+                const tabs = root ? [...root.querySelectorAll<HTMLElement>('[role="tab"]')] : []
+                tabs[KINDS.indexOf(next)]?.focus()
+              }}
+            >
+              {t(KIND_KEY[item])}
+            </button>
+          ))}
+        </div>
       </div>
     )
   }
@@ -360,21 +612,28 @@ export function RulesPage({ shell, active = true }: { shell: Shell, active?: boo
   return (
     <section className="tdm-page">
       <div className="tdm-import">
-        <div className="tdm-toolbar-row">
-          <h2 className="tdm-section-title">{t('rulesImport')}</h2>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              importTouched.current = true
-              setImportOpen(current => !current)
-            }}
-          >
-            {importOpen ? t('rulesImportHide') : t('rulesImportShow')}
-          </Button>
-        </div>
-        {importOpen ? (
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".json,application/json,text/plain,.txt"
+          hidden
+          onChange={onFile}
+        />
+        {!importOpen ? (
+          <div className="tdm-toolbar-row">
+            <Button variant="primary" onClick={openImport}>{t('rulesImportShow')}</Button>
+            <Button variant="outline" disabled={importBusy} onClick={() => fileRef.current?.click()}>
+              {t('rulesImportFile')}
+            </Button>
+          </div>
+        ) : (
           <>
+            <div className="tdm-toolbar-row">
+              <h2 className="tdm-section-title">{t('rulesImport')}</h2>
+              <Button variant="outline" size="sm" onClick={collapseImport}>
+                {t('rulesImportHide')}
+              </Button>
+            </div>
             <textarea
               ref={textRef}
               className="tdm-field"
@@ -385,7 +644,7 @@ export function RulesPage({ shell, active = true }: { shell: Shell, active?: boo
                 setPending(null)
                 setScriptOpen(false)
                 setImportError(null)
-                if (next.trim() === '') setKind('')
+                setKind('')
               }}
               placeholder={t('rulesImportPlaceholder')}
               aria-label={t('rulesImportLabel')}
@@ -394,7 +653,7 @@ export function RulesPage({ shell, active = true }: { shell: Shell, active?: boo
             <div className="tdm-read-tools">
               <Button
                 variant="primary"
-                disabled={importBusy || text.trim() === ''}
+                disabled={importDisabled}
                 icon={importBusy ? <Spinner size={14} /> : undefined}
                 onClick={() => {
                   if (pending?.needsConfirm && !scriptOpen) {
@@ -409,19 +668,13 @@ export function RulesPage({ shell, active = true }: { shell: Shell, active?: boo
               <Button variant="outline" disabled={importBusy} onClick={() => fileRef.current?.click()}>
                 {t('rulesImportFile')}
               </Button>
-              <input
-                ref={fileRef}
-                type="file"
-                accept=".json,application/json,text/plain,.txt"
-                hidden
-                onChange={onFile}
-              />
             </div>
+            {needsKindFirst ? <p className="tdm-muted tdm-import-hint">{t('rulesNeedKind')}</p> : null}
             {pending && (pending.preview.length > 0 || pending.rejected.length > 0 || pending.needsKind) ? (
               <div className="tdm-preview">
                 {pending.needsKind ? kindPicker('tdm-rules-kind') : null}
                 {pending.preview.length > 0 ? (
-                  <ul className="tdm-muted" style={{ margin: 0, paddingLeft: 18 }}>
+                  <ul className="tdm-preview-list">
                     {pending.preview.slice(0, 12).map((item, index) => (
                       <li key={`${item.name}-${index}`}>{previewLine(item)}</li>
                     ))}
@@ -439,59 +692,86 @@ export function RulesPage({ shell, active = true }: { shell: Shell, active?: boo
             ) : null}
             {importError ? <Fault>{importError}</Fault> : null}
           </>
-        ) : null}
+        )}
       </div>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div className="tdm-rules-list">
         <div className="tdm-toolbar-row">
-          <h2 className="tdm-section-title">{t('rulesImported')}</h2>
-          {visible.length > 0 ? (
-            <input
-              className="tdm-check"
-              type="checkbox"
-              checked={allVisibleSelected}
-              aria-label={t('rulesSelectAll')}
-              onChange={() => {
-                setSelected(current => {
-                  const visibleIds = visible.map(source => source.id)
-                  if (allVisibleSelected) return current.filter(id => !visibleIds.includes(id))
-                  return [...new Set([...current, ...visibleIds])]
-                })
-              }}
-            />
-          ) : null}
-          <input
-            className="tdm-field tdm-field--line"
-            type="search"
+          <Input
+            className="tdm-field tdm-field--line tdm-grow"
             value={query}
             placeholder={t('rulesSearchPlaceholder')}
             aria-label={t('rulesSearchLabel')}
             onChange={event => setQuery(event.target.value)}
           />
+          {sources ? (
+            <span className="tdm-muted tdm-rules-count">{t('rulesSourceCount', { count: sources.length })}</span>
+          ) : null}
         </div>
         <div className="tdm-tabs-stack">
-          <FixedTabs
+          <ScrollTabs
             id="tdm-rules-filter"
             label={t('rulesFilter')}
             value={filter}
             onChange={setFilter}
             options={filterOptions}
+            level="primary"
           />
-          <FixedTabs
+          <ScrollTabs
             id="tdm-rules-status"
             label={t('rulesStatus')}
             value={status}
             onChange={setStatus}
             options={statusOptions}
+            level="secondary"
           />
         </div>
-        {selected.length > 0 ? (
-          <div className="tdm-read-tools">
-            <span className="tdm-muted">{t('rulesSelected', { count: selected.length })}</span>
-            <Button size="sm" variant="outline" disabled={actionBusy} onClick={() => void runBatch('enable', selected)}>{t('rulesEnableSelected')}</Button>
-            <Button size="sm" variant="outline" disabled={actionBusy} onClick={() => void runBatch('disable', selected)}>{t('rulesDisableSelected')}</Button>
-            <Button size="sm" variant="outline" disabled={actionBusy} onClick={() => setDeleteIds(selected)}>{t('delete')}</Button>
-            <Button size="sm" variant="outline" disabled={actionBusy} onClick={() => void exportSelected(selected)}>{t('rulesExport')}</Button>
+        {selected.length === 0 ? (
+          <div className="tdm-read-tools tdm-test-tools">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={testBusy || actionBusy || visible.length === 0}
+              icon={testBusy ? <Spinner size={14} /> : undefined}
+              onClick={() => void runTest(visible.map(source => source.id))}
+            >
+              {testBusy ? t('rulesTesting') : t('rulesTestVisible')}
+            </Button>
+          </div>
+        ) : null}
+        {testSummary ? (
+          <div className="tdm-read-tools tdm-test-summary">
+            <p className="tdm-muted tdm-import-hint">
+              {testBusy && testSummary.running > 0
+                ? t('rulesTesting')
+                : t('rulesTestDone', { ok: testSummary.ok, fail: testSummary.fail, skip: testSummary.skip })}
+            </p>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={testBusy || testSummary.fail === 0}
+              onClick={() => setStatus('test-fail')}
+            >
+              {t('rulesTestShowFail')}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={testBusy || !testResults}
+              onClick={clearTestResults}
+            >
+              {t('rulesTestClear')}
+            </Button>
+            {unavailableIds.length > 0 ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={testBusy || actionBusy}
+                onClick={() => setDeleteIds(unavailableIds)}
+              >
+                {t('rulesDeleteUnavailable')}
+              </Button>
+            ) : null}
           </div>
         ) : null}
         {loadError && sources ? <Fault>{loadError}</Fault> : null}
@@ -513,62 +793,91 @@ export function RulesPage({ shell, active = true }: { shell: Shell, active?: boo
         ) : null}
         {sources && visible.length > 0 ? (
           <FadeIn>
+            <div className="tdm-list-head">
+              <label className="tdm-select-all">
+                <input
+                  ref={selectAllRef}
+                  className="tdm-check"
+                  type="checkbox"
+                  checked={allVisibleSelected}
+                  aria-label={t('rulesSelectAll')}
+                  onChange={() => {
+                    setSelected(current => {
+                      const visibleIds = visible.map(source => source.id)
+                      if (allVisibleSelected) return current.filter(id => !visibleIds.includes(id))
+                      return [...new Set([...current, ...visibleIds])]
+                    })
+                  }}
+                />
+                <span>{t('rulesSelectAll')}</span>
+              </label>
+              {selected.length > 0 ? (
+                <>
+                  <span className="tdm-muted">{t('rulesSelected', { count: selected.length })}</span>
+                  <div className="tdm-read-tools tdm-selection-actions">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={testBusy || actionBusy}
+                      icon={testBusy ? <Spinner size={14} /> : undefined}
+                      onClick={() => void runTest(selected)}
+                    >
+                      {testBusy ? t('rulesTesting') : t('rulesTest')}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={actionBusy || testBusy}
+                      onClick={() => void runBatch('enable', selected)}
+                    >
+                      {t('rulesEnableSelected')}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={actionBusy || testBusy}
+                      onClick={() => void runBatch('disable', selected)}
+                    >
+                      {t('rulesDisableSelected')}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={actionBusy || testBusy}
+                      onClick={() => void exportSelected(selected)}
+                    >
+                      {t('rulesExport')}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={actionBusy || testBusy}
+                      onClick={() => setDeleteIds(selected)}
+                    >
+                      {t('delete')}
+                    </Button>
+                  </div>
+                </>
+              ) : null}
+            </div>
             <ul className="tdm-row-list">
-              {visible.map(source => {
-                const toggling = rowBusy === source.id
-                const meta = [source.host, source.author].filter(Boolean).join(' · ')
-                return (
-                  <li key={source.id} className={source.enabled ? 'tdm-source-row' : 'tdm-source-row tdm-source-row--off'}>
-                    <input
-                      className="tdm-check"
-                      type="checkbox"
-                      checked={selected.includes(source.id)}
-                      aria-label={t('rulesSelect', { name: source.name })}
-                      onChange={() => {
-                        setSelected(current => current.includes(source.id)
-                          ? current.filter(id => id !== source.id)
-                          : [...current, source.id])
-                      }}
-                    />
-                    <div className="tdm-source-row__main">
-                      <button type="button" className="tdm-text-button" onClick={() => void openDetail(source)}>
-                        {source.name}
-                      </button>
-                      {meta ? <div className="tdm-source-row__meta">{meta}</div> : null}
-                    </div>
-                    <div className="tdm-source-row__tags">
-                      {filter === 'all' ? <span className="tdm-tag">{t(KIND_KEY[source.kind])}</span> : null}
-                      {source.hasScript ? <span className="tdm-tag">{t('rulesHasScript')}</span> : null}
-                      {source.browserRequired ? <span className="tdm-tag tdm-tag--warn">{t('rulesUnsupported')}</span> : null}
-                    </div>
-                    <div className="tdm-source-row__actions">
-                      {source.enabled && !source.browserRequired ? (
-                        <Button size="sm" variant="ghost" onClick={() => {
-                          setDetail(null)
-                          shell.openDiscover(source.kind, source.id)
-                        }}>
-                          {t('rulesGoDiscover')}
-                        </Button>
-                      ) : null}
-                      {toggling ? <Spinner size={14} label={t('loading')} /> : (
-                        <Switch
-                          checked={source.enabled}
-                          disabled={Boolean(rowBusy) || actionBusy}
-                          label={`${t(source.enabled ? 'rulesEnabled' : 'rulesDisabled')} ${source.name}`}
-                          onChange={enabled => void toggle(source, enabled)}
-                        />
-                      )}
-                      <IconButton
-                        variant="ghost"
-                        label={t('rulesDeleteNamed', { name: source.name })}
-                        disabled={actionBusy}
-                        icon={<IconTrashOutlineRegular size={14} />}
-                        onClick={() => setDeleteIds([source.id])}
-                      />
-                    </div>
-                  </li>
-                )
-              })}
+              {visible.map(source => (
+                <SourceRow
+                  key={source.id}
+                  source={source}
+                  selected={selected.includes(source.id)}
+                  showKind={filter === 'all'}
+                  busy={busyIds.has(source.id)}
+                  actionsDisabled={actionBusy || testBusy}
+                  testState={testResults?.[source.id] || null}
+                  onSelect={selectSource}
+                  onOpen={openDetail}
+                  onToggle={toggle}
+                  onDelete={requestDelete}
+                  onDiscover={openDiscover}
+                  t={t}
+                />
+              ))}
             </ul>
           </FadeIn>
         ) : null}
@@ -586,7 +895,7 @@ export function RulesPage({ shell, active = true }: { shell: Shell, active?: boo
             <Button variant="ghost" disabled={importBusy} onClick={() => setScriptOpen(false)}>{t('cancel')}</Button>
             <Button
               variant="primary"
-              disabled={importBusy}
+              disabled={importBusy || needsKindFirst}
               icon={importBusy ? <Spinner size={14} /> : undefined}
               onClick={() => void submitImport(true)}
             >
@@ -597,8 +906,9 @@ export function RulesPage({ shell, active = true }: { shell: Shell, active?: boo
       >
         <div className="tdm-preview">
           {pending?.needsKind ? kindPicker('tdm-rules-kind-modal') : null}
+          {needsKindFirst ? <p className="tdm-muted tdm-import-hint">{t('rulesNeedKind')}</p> : null}
           {scriptItems.length > 0 ? (
-            <ul className="tdm-muted" style={{ margin: 0, paddingLeft: 18 }}>
+            <ul className="tdm-preview-list">
               {scriptItems.slice(0, 12).map((item, index) => (
                 <li key={`${item.name}-${index}`}>{previewLine(item)}</li>
               ))}
@@ -634,26 +944,37 @@ export function RulesPage({ shell, active = true }: { shell: Shell, active?: boo
 
       <Modal
         open={Boolean(detail)}
-        onClose={() => { if (!actionBusy) setDetail(null) }}
+        onClose={() => {
+          detailGen.current += 1
+          setDetailLoading(false)
+          setDetail(null)
+        }}
         title={detail?.summary.name || t('rulesDetail')}
         closeLabel={t('close')}
         footer={(
-          <Button variant="ghost" disabled={actionBusy} onClick={() => setDetail(null)}>{t('close')}</Button>
+          <Button variant="ghost" onClick={() => {
+            detailGen.current += 1
+            setDetailLoading(false)
+            setDetail(null)
+          }}>{t('close')}</Button>
         )}
       >
         {detail ? (
           <div className="tdm-preview">
             {detail.summary.host || detail.summary.author ? (
-              <p className="tdm-muted" style={{ margin: 0 }}>
+              <p className="tdm-muted tdm-detail-meta">
                 {[detail.summary.host, detail.summary.author].filter(Boolean).join(' · ')}
               </p>
             ) : null}
-            <FixedTabs
+            <ScrollTabs
               id="tdm-rules-detail-kind"
               label={t('rulesKindGroup')}
               value={detail.summary.kind}
               onChange={next => void changeKind(detail.summary, next)}
               options={KINDS.map(item => ({ value: item, label: t(KIND_KEY[item]) }))}
+              disabled={kindBusy || detailLoading}
+              level="primary"
+              showLabel
             />
             {detail.summary.enabled && !detail.summary.browserRequired ? (
               <Button size="sm" variant="outline" onClick={() => {
@@ -675,6 +996,109 @@ export function RulesPage({ shell, active = true }: { shell: Shell, active?: boo
     </section>
   )
 }
+
+const SourceRow = React.memo(function SourceRow({
+  source,
+  selected,
+  showKind,
+  busy,
+  actionsDisabled,
+  testState,
+  onSelect,
+  onOpen,
+  onToggle,
+  onDelete,
+  onDiscover,
+  t
+}: {
+  source: SourceItem
+  selected: boolean
+  showKind: boolean
+  busy: boolean
+  actionsDisabled: boolean
+  testState: SourceTestStatus | SourceTestResult | null
+  onSelect: (id: string, selected: boolean) => void
+  onOpen: (source: SourceItem) => void
+  onToggle: (source: SourceItem, enabled: boolean) => void
+  onDelete: (id: string) => void
+  onDiscover: (source: SourceItem) => void
+  t: (key: string, vars?: Record<string, string | number>) => string
+}) {
+  const meta = [source.host, source.author].filter(Boolean).join(' · ')
+  const testStatus = !testState ? null : typeof testState === 'string' ? testState : testState.status
+  const testMessage = testState && typeof testState === 'object' ? testState.message : undefined
+  const testHits = testState && typeof testState === 'object' ? testState.hits : undefined
+  const testLabel = testStatus === 'running'
+    ? t('rulesTestRunning')
+    : testStatus === 'ok'
+      ? t('rulesTestOk')
+      : testStatus === 'fail'
+        ? t('rulesTestFail')
+        : testStatus === 'skip'
+          ? t('rulesTestSkip')
+          : null
+  return (
+    <li className={source.enabled ? 'tdm-source-row' : 'tdm-source-row tdm-source-row--off'}>
+      <input
+        className="tdm-check"
+        type="checkbox"
+        checked={selected}
+        aria-label={t('rulesSelect', { name: source.name })}
+        onChange={event => onSelect(source.id, event.target.checked)}
+      />
+      <div className="tdm-source-row__main">
+        <button type="button" className="tdm-text-button" onClick={() => void onOpen(source)}>
+          {source.name}
+        </button>
+        {meta ? <div className="tdm-source-row__meta">{meta}</div> : null}
+        {testMessage ? <div className="tdm-source-row__meta tdm-source-row__test-msg">{testMessage}</div> : null}
+      </div>
+      <div className="tdm-source-row__tags">
+        {showKind ? <span className="tdm-tag">{t(KIND_KEY[source.kind])}</span> : null}
+        {source.hasScript ? <span className="tdm-tag">{t('rulesHasScript')}</span> : null}
+        {source.browserRequired ? <span className="tdm-tag tdm-tag--warn">{t('rulesUnsupported')}</span> : null}
+        {testLabel ? (
+          <span
+            className={
+              testStatus === 'ok'
+                ? 'tdm-tag tdm-tag--ok'
+                : testStatus === 'fail'
+                  ? 'tdm-tag tdm-tag--error'
+                  : testStatus === 'running'
+                    ? 'tdm-tag tdm-tag--busy'
+                    : 'tdm-tag'
+            }
+            title={testHits != null ? `${testHits}` : testMessage}
+          >
+            {testStatus === 'running' ? <Spinner size={12} /> : null}
+            {testLabel}
+            {testStatus === 'ok' && testHits != null ? ` ${testHits}` : null}
+          </span>
+        ) : null}
+      </div>
+      <div className="tdm-source-row__actions">
+        {source.enabled && !source.browserRequired ? (
+          <Button size="sm" variant="ghost" onClick={() => onDiscover(source)}>
+            {t('rulesGoDiscover')}
+          </Button>
+        ) : null}
+        <Switch
+          checked={source.enabled}
+          disabled={busy || actionsDisabled}
+          label={`${t(source.enabled ? 'rulesEnabled' : 'rulesDisabled')} ${source.name}`}
+          onChange={enabled => void onToggle(source, enabled)}
+        />
+        <IconButton
+          variant="ghost"
+          label={t('rulesDeleteNamed', { name: source.name })}
+          disabled={actionsDisabled}
+          icon={<IconTrashOutlineRegular size={14} />}
+          onClick={() => onDelete(source.id)}
+        />
+      </div>
+    </li>
+  )
+})
 
 function countBy(sources: SourceItem[], pick: (source: SourceItem) => MediaKind) {
   const counts: Partial<Record<MediaKind, number>> = {}

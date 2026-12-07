@@ -166,51 +166,90 @@ export function CatalogPage({
   }, [chapters, needle, order])
 
   const actionLabel = progressChapter ? t(CONTINUE_KEY[work.kind]) : t(START_KEY[work.kind])
+  const isNovel = work.kind === 'novel'
+  const latestChapter = chapters && chapters.length > 0 ? chapters[chapters.length - 1] : undefined
+  const loadedLabel = chapters
+    ? t(hasMore ? 'catalogLoadedMore' : 'catalogLoadedCount', { count: chapters.length })
+    : ''
+  const actions = (
+    <div className="tdm-catalog-actions">
+      <Button
+        variant="primary"
+        disabled={!chapters || chapters.length === 0}
+        onClick={() => openAt(progressChapter ? progressIndex : 0)}
+      >
+        {actionLabel}
+      </Button>
+      <FavoriteButton
+        active={favorite}
+        busy={busy}
+        label={favorite ? t('catalogFavorited') : t('catalogFavorite')}
+        onClick={() => void toggleFavorite()}
+      />
+    </div>
+  )
 
   return (
     <section className="tdm-page">
-      <div className="tdm-catalog-hero">
-        <Cover src={work.cover} title={work.name} width={cover.width} height={cover.height} />
-        <div className="tdm-catalog-hero__meta">
-          <h2 className="tdm-catalog-hero__title">{work.name}</h2>
-          <p className="tdm-muted" style={{ margin: 0 }}>
-            {[work.author, work.sourceName, t(KIND_KEY[work.kind])].filter(Boolean).join(' · ')}
-          </p>
-          {description ? (
-            <div>
-              <p
-                ref={synopsisRef}
-                className={synopsisOpen ? 'tdm-synopsis' : 'tdm-synopsis tdm-synopsis--clamp'}
-              >
-                {description}
-              </p>
-              {synopsisOverflow || synopsisOpen ? (
-                <Button variant="ghost" size="sm" onClick={() => setSynopsisOpen(current => !current)}>
-                  {synopsisOpen ? t('catalogCollapse') : t('catalogExpand')}
-                </Button>
-              ) : null}
-            </div>
-          ) : null}
-          <div className="tdm-catalog-actions">
-            <Button
-              variant="primary"
-              disabled={!chapters || chapters.length === 0}
-              onClick={() => openAt(progressChapter ? progressIndex : 0)}
-            >
-              {actionLabel}
-            </Button>
-            <FavoriteButton
-              active={favorite}
-              busy={busy}
-              label={favorite ? t('catalogFavorited') : t('catalogFavorite')}
-              onClick={() => void toggleFavorite()}
-            />
+      {isNovel ? (
+        <section className="tdm-book-info">
+          <div className="tdm-book-info__cover">
+            {work.cover ? (
+              <div className="tdm-book-info__wash" style={{ backgroundImage: `url("${work.cover}")` }} aria-hidden="true" />
+            ) : null}
+            <Cover src={work.cover} title={work.name} width={cover.width} height={cover.height} />
           </div>
-          {progressChapter ? (
-            <p className="tdm-muted" style={{ margin: 0 }}>{progressChapter.name}</p>
-          ) : null}
+          <div className="tdm-book-info__body">
+            <h2 className="tdm-book-info__name">{work.name}</h2>
+            <p>{t('bookAuthor')}：{work.author || t('bookAuthorUnknown')}</p>
+            <p>{t('bookSource')}：{work.sourceName}</p>
+            {latestChapter ? <p>{t('bookLatest')}：{latestChapter.name}</p> : null}
+            {description ? (
+              <div className="tdm-synopsis-wrap">
+                <p
+                  ref={synopsisRef}
+                  className={synopsisOpen ? 'tdm-synopsis' : 'tdm-synopsis tdm-synopsis--clamp'}
+                >
+                  {description}
+                </p>
+                {synopsisOverflow || synopsisOpen ? (
+                  <Button variant="ghost" size="sm" onClick={() => setSynopsisOpen(current => !current)}>
+                    {synopsisOpen ? t('catalogCollapse') : t('catalogExpand')}
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+            {progressChapter ? <p className="tdm-muted">{progressChapter.name}</p> : null}
+            {actions}
+          </div>
+        </section>
+      ) : (
+        <div className="tdm-catalog-hero">
+          <Cover src={work.cover} title={work.name} width={cover.width} height={cover.height} />
+          <div className="tdm-catalog-hero__meta">
+            <p className="tdm-catalog-hero__title">{work.name}</p>
+            <div className="tdm-catalog-hero__facts">
+              {work.author ? <p>{work.author}</p> : null}
+              <p>{[work.sourceName, t(KIND_KEY[work.kind])].filter(Boolean).join(' · ')}</p>
+            </div>
+            {description ? (
+              <div className="tdm-synopsis-wrap">
+                <p
+                  ref={synopsisRef}
+                  className={synopsisOpen ? 'tdm-synopsis' : 'tdm-synopsis tdm-synopsis--clamp'}
+                >
+                  {description}
+                </p>
+                {synopsisOverflow || synopsisOpen ? (
+                  <Button variant="ghost" size="sm" onClick={() => setSynopsisOpen(current => !current)}>
+                    {synopsisOpen ? t('catalogCollapse') : t('catalogExpand')}
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
         </div>
-      </div>
+      )}
 
       {error ? <Fault>{error}</Fault> : null}
 
@@ -220,73 +259,79 @@ export function CatalogPage({
         <StateView tone="empty" label={t('catalogEmpty')} />
       ) : (
         <FadeIn>
-          <div className="tdm-toolbar-row">
-            <FixedTabs
-              id="tdm-catalog-order"
-              label={t('catalogOrder')}
-              size="sm"
-              value={order}
-              options={[
-                { value: 'asc', label: t('catalogOrderAsc') },
-                { value: 'desc', label: t('catalogOrderDesc') }
-              ]}
-              onChange={setOrder}
-            />
-            <Input
-              className="tdm-grow"
-              aria-label={t('catalogFilter')}
-              placeholder={t('catalogFilterPlaceholder')}
-              value={query}
-              onChange={event => setQuery(event.target.value)}
-            />
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={progressIndex < 0}
-              onClick={() => {
-                setQuery('')
-                setOrder('asc')
-                setJumpToken(token => token + 1)
-              }}
-            >
-              {t('catalogJumpProgress')}
-            </Button>
-          </div>
-          {listed.length === 0 ? (
-            <StateView tone="empty" label={t('catalogFilterEmpty')} />
-          ) : (
-            <ol className="tdm-chapter-list">
-              {listed.map(({ chapter, index }) => {
-                const current = index === progressIndex
-                const thumb = showThumb && chapter.cover
-                  ? { width: work.kind === 'video' ? 72 : 40, height: work.kind === 'video' ? 40 : 56 }
-                  : null
-                return (
-                  <li key={`${chapter.url}-${index}`}>
-                    <button
-                      ref={current ? progressRef : undefined}
-                      type="button"
-                      className="tdm-chapter"
-                      aria-current={current ? 'true' : undefined}
-                      onClick={() => openAt(index)}
-                    >
-                      {thumb ? (
-                        <Cover src={chapter.cover} title={chapter.name} width={thumb.width} height={thumb.height} />
-                      ) : null}
-                      <span className="tdm-chapter__body">
-                        <span className="tdm-chapter__title">
-                          <span className="tdm-dimmed">{index + 1}</span>
-                          <span>{chapter.name}</span>
+          <div className="tdm-catalog-toc">
+            <div className="tdm-catalog-toc__head">
+              <h2 className="tdm-section-title">{t('catalogToc')}</h2>
+              <p className="tdm-catalog-toc__count">{loadedLabel}</p>
+            </div>
+            <div className="tdm-toolbar-row">
+              <FixedTabs
+                id="tdm-catalog-order"
+                label={t('catalogOrder')}
+                size="sm"
+                value={order}
+                options={[
+                  { value: 'asc', label: t('catalogOrderAsc') },
+                  { value: 'desc', label: t('catalogOrderDesc') }
+                ]}
+                onChange={setOrder}
+              />
+              <Input
+                className="tdm-grow"
+                aria-label={t('catalogFilter')}
+                placeholder={t('catalogFilterPlaceholder')}
+                value={query}
+                onChange={event => setQuery(event.target.value)}
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={progressIndex < 0}
+                onClick={() => {
+                  setQuery('')
+                  setOrder('asc')
+                  setJumpToken(token => token + 1)
+                }}
+              >
+                {t('catalogJumpProgress')}
+              </Button>
+            </div>
+            {listed.length === 0 ? (
+              <StateView tone="empty" label={t('catalogFilterEmpty')} />
+            ) : (
+              <ol className={['tdm-chapter-list', isNovel ? 'tdm-chapter-list--novel' : ''].filter(Boolean).join(' ')}>
+                {listed.map(({ chapter, index }) => {
+                  const current = index === progressIndex
+                  const thumb = showThumb && chapter.cover
+                    ? { width: work.kind === 'video' ? 72 : 40, height: work.kind === 'video' ? 40 : 56 }
+                    : null
+                  return (
+                    <li key={`${chapter.url}-${index}`}>
+                      <button
+                        ref={current ? progressRef : undefined}
+                        type="button"
+                        className="tdm-chapter"
+                        aria-current={current ? 'true' : undefined}
+                        onClick={() => openAt(index)}
+                      >
+                        {thumb ? (
+                          <Cover src={chapter.cover} title={chapter.name} width={thumb.width} height={thumb.height} />
+                        ) : null}
+                        <span className="tdm-chapter__body">
+                          <span className="tdm-chapter__title">
+                            <span className="tdm-dimmed">{index + 1}</span>
+                            <span>{chapter.name}</span>
+                          </span>
+                          {chapter.time ? <span className="tdm-chapter__time">{chapter.time}</span> : null}
                         </span>
-                        {chapter.time ? <span className="tdm-chapter__time">{chapter.time}</span> : null}
-                      </span>
-                      {current ? <ResumeMark label={t('catalogResumeMarker')} /> : null}
-                    </button>
-                  </li>
-                )
-              })}
-            </ol>
-          )}
+                        {current ? <ResumeMark label={t('catalogResumeMarker')} /> : null}
+                      </button>
+                    </li>
+                  )
+                })}
+              </ol>
+            )}
+          </div>
         </FadeIn>
       )}
 
@@ -305,6 +350,15 @@ export function CatalogPage({
           {t('catalogLoadMore')}
         </Button>
       ) : null}
+
+      {isNovel ? null : (
+        <div className="tdm-catalog-sticky">
+          {progressChapter ? (
+            <p className="tdm-catalog-sticky__progress">{progressChapter.name}</p>
+          ) : null}
+          {actions}
+        </div>
+      )}
     </section>
   )
 }

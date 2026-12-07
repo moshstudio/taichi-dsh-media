@@ -190,7 +190,7 @@ export function DiscoverPage({ kind, shell, from, active = true }: { kind: Media
         ) : null}
         {items && items.length > 0 ? (
           <FadeIn>
-            <ul className="tdm-cover-grid">
+            <ul className={kind === 'video' ? 'tdm-cover-grid tdm-cover-grid--video' : 'tdm-cover-grid'}>
               {items.map((item, index) => (
                 <li key={`${item.url}-${index}`}>
                   <button
@@ -198,7 +198,14 @@ export function DiscoverPage({ kind, shell, from, active = true }: { kind: Media
                     className="tdm-cover-card"
                     onClick={() => shell.openWork(workFromHit(item), from)}
                   >
-                    <Cover src={item.cover} title={item.name} width={140} height={coverHeight} />
+                    <Cover
+                      src={item.cover}
+                      title={item.name}
+                      width={140}
+                      height={coverHeight}
+                      fluid
+                      className={kind === 'video' ? 'tdm-cover--video' : kind === 'audio' ? 'tdm-cover--audio' : undefined}
+                    />
                     <span className="tdm-cover-card__title">{item.name}</span>
                     {item.author ? <span className="tdm-muted">{item.author}</span> : null}
                   </button>
