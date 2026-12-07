@@ -1,37 +1,83 @@
 import React from 'react'
+import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
+import { api } from './api.ts'
+import { LocaleProvider, useLocale } from './locale-context.tsx'
+import { en } from './locale/en.ts'
+import { zh } from './locale/zh.ts'
+import { AudioPlayer } from './pages/player-audio.tsx'
+import { CatalogPage } from './pages/catalog.tsx'
+import { DiscoverPage } from './pages/discover.tsx'
+import { LibraryPage } from './pages/library.tsx'
+import { NovelReader } from './pages/reader-novel.tsx'
+import { MangaReader } from './pages/reader-manga.tsx'
+import { RulesPage } from './pages/rules.tsx'
+import { SearchPage } from './pages/search.tsx'
+import { SettingsPage } from './pages/settings.tsx'
+import { VideoPlayer } from './pages/player-video.tsx'
+import { ensureStyles } from './styles.ts'
+import type { Chapter, MediaSettings, PrimaryView, Shell, ViewState, Work } from './types.ts'
+import { TITLE_KEY } from './types.ts'
+import { IconButton, readingBackgroundClass } from './ui.tsx'
 
-type MediaKind = 'manga' | 'novel' | 'video' | 'audio'
-
-type SourceItem = {
-  id: string
-  name: string
-  kind: MediaKind
-  enabled: boolean
-  host: string
-  author: string
-  hasScript: boolean
-  browserRequired: boolean
+const DEFAULT_SETTINGS: MediaSettings = {
+  concurrency: 4,
+  defaultSearchKind: 'all',
+  fontSize: 'medium',
+  readingBackground: 'default',
+  playbackRate: 1
 }
 
-type ImportPreview = {
-  name: string
-  kind: MediaKind | null
-  host: string
-  author: string
-  hasScript: boolean
-  browserRequired: boolean
+const NS = 'taichi-dsh-media'
+
+const REQUIRED_PRIMITIVES = [
+  'Button',
+  'Input',
+  'Modal',
+  'Switch',
+  'Toast',
+  'SegmentedTabs',
+  'IconLikeOutlineRegular',
+  'IconSearchOutlineRegular',
+  'IconListPenOutlineRegular',
+  'IconBrowseOutlineRegular',
+  'IconPlayOutlineRegular',
+  'IconMicrophoneOutlineRegular',
+  'IconCodeOutlineRegular',
+  'IconSettingsOutlineRegular',
+  'IconChevronLeftOutlineRegular',
+  'IconChevronRightOutlineRegular',
+  'IconNewChatOutlineRegular',
+  'IconLoadingOutlineRegular',
+  'IconWarningOutlineRegular',
+  'IconArchiveOutlineRegular',
+  'IconTrashOutlineRegular'
+] as const
+
+const PRIMARY_PAGES: PrimaryView[] = ['library', 'search', 'novel', 'manga', 'video', 'audio', 'rules', 'settings']
+
+type NavItem = {
+  id: PrimaryView
+  labelKey: string
+  Icon: (props: { size?: number }) => React.JSX.Element
 }
 
-type ImportRejection = { name: string, reason: string }
+type CatalogKeep = {
+  work: Work
+  from: PrimaryView
+  resume: boolean
+}
 
-type ImportResponse = {
-  needsConfirm: boolean
-  needsKind: boolean
-  rejected: ImportRejection[]
-  preview: ImportPreview[]
-  saved: SourceItem[]
-  sources: SourceItem[]
-  error?: string
+function navItems(): NavItem[] {
+  return [
+    { id: 'library', labelKey: 'navLibrary', Icon: primitives.IconLikeOutlineRegular },
+    { id: 'search', labelKey: 'navSearch', Icon: primitives.IconSearchOutlineRegular },
+    { id: 'novel', labelKey: 'navNovel', Icon: primitives.IconListPenOutlineRegular },
+    { id: 'manga', labelKey: 'navManga', Icon: primitives.IconBrowseOutlineRegular },
+    { id: 'video', labelKey: 'navVideo', Icon: primitives.IconPlayOutlineRegular },
+    { id: 'audio', labelKey: 'navAudio', Icon: primitives.IconMicrophoneOutlineRegular },
+    { id: 'rules', labelKey: 'navRules', Icon: primitives.IconCodeOutlineRegular },
+    { id: 'settings', labelKey: 'navSettings', Icon: primitives.IconSettingsOutlineRegular }
+  ]
 }
 
 type PanelProps = {
@@ -40,230 +86,267 @@ type PanelProps = {
   conversation?: React.ReactNode
 }
 
-const KINDS: MediaKind[] = ['manga', 'novel', 'video', 'audio']
-const KIND_LABEL: Record<MediaKind, string> = {
-  manga: '漫画',
-  novel: '小说',
-  video: '影视',
-  audio: '音频'
+type Translate = (key: string, vars?: Record<string, string | number>) => string
+
+function missingPrimitives(mod: Record<string, unknown>): string[] {
+  return REQUIRED_PRIMITIVES.filter(name => mod[name] === undefined)
 }
 
-async function readJson<T>(response: Response): Promise<T & { error?: string }> {
-  const body = await response.json() as T & { error?: string }
-  if (!response.ok || body.error) throw new Error(body.error || `请求失败（${response.status}）`)
-  return body
+function rememberPrimary(visited: Set<PrimaryView>, page: PrimaryView): Set<PrimaryView> {
+  if (visited.has(page)) return visited
+  const next = new Set(visited)
+  next.add(page)
+  return next
 }
 
-function BusinessPanel(_props: PanelProps) {
-  const [sources, setSources] = React.useState<SourceItem[] | null>(null)
-  const [filter, setFilter] = React.useState<MediaKind | 'all'>('all')
-  const [text, setText] = React.useState('')
-  const [kind, setKind] = React.useState<MediaKind | ''>('')
-  const [pending, setPending] = React.useState<ImportResponse | null>(null)
-  const [error, setError] = React.useState<string | null>(null)
-  const [notice, setNotice] = React.useState<string | null>(null)
-  const [busy, setBusy] = React.useState(false)
+function BusinessPanel({ conversation }: PanelProps) {
+  const { t } = useLocale()
+  const [view, setView] = React.useState<ViewState>({ page: 'library' })
+  const [visited, setVisited] = React.useState<Set<PrimaryView>>(() => new Set(['library']))
+  const [catalogKeep, setCatalogKeep] = React.useState<CatalogKeep | null>(null)
+  const [settings, setSettings] = React.useState<MediaSettings>(DEFAULT_SETTINGS)
+  const [dataDir, setDataDir] = React.useState('')
+  const [showAi, setShowAi] = React.useState(false)
+  const [pendingDiscoverId, setPendingDiscoverId] = React.useState<string | null>(null)
+  const viewRef = React.useRef(view)
+  viewRef.current = view
 
-  const reload = React.useCallback(() => {
+  React.useEffect(() => {
     let cancelled = false
-    fetch('/api/taichi-dsh-media/sources', { cache: 'no-store' })
-      .then(response => readJson<{ sources?: SourceItem[] }>(response))
+    api<{ settings: MediaSettings, dataDir?: string }>('/settings')
       .then(body => {
-        if (!cancelled) {
-          setSources(Array.isArray(body.sources) ? body.sources : [])
-          setError(null)
-        }
+        if (cancelled || !body.settings) return
+        setSettings(body.settings)
+        setDataDir(body.dataDir || '')
       })
-      .catch(err => {
-        if (!cancelled) {
-          setSources([])
-          setError(err instanceof Error ? err.message : String(err))
-        }
-      })
+      .catch(() => {})
     return () => { cancelled = true }
   }, [])
 
-  React.useEffect(() => reload(), [reload])
-
-  async function submitImport(confirmed: boolean) {
-    setBusy(true)
-    setError(null)
-    setNotice(null)
-    try {
-      const body = await readJson<ImportResponse>(await fetch('/api/taichi-dsh-media/sources/import', {
+  const shell = React.useMemo<Shell>(() => ({
+    settings,
+    dataDir,
+    pendingDiscoverId,
+    async updateSettings(patch) {
+      const body = await api<{ settings: MediaSettings, dataDir?: string }>('/settings', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ text, kind: kind || undefined, confirmed })
-      }))
-      const waiting = body.needsConfirm || body.needsKind
-      setPending(waiting ? body : null)
-      if (body.saved.length > 0) {
-        setSources(body.sources)
-        setText('')
-        setNotice(`已导入 ${body.saved.length} 条规则。`)
-      } else if (!waiting && body.rejected.length === 0) {
-        setNotice('没有新的规则被保存。')
+        body: JSON.stringify(patch)
+      })
+      setSettings(body.settings)
+      if (body.dataDir) setDataDir(body.dataDir)
+    },
+    openWork(work, from, resume = false) {
+      setVisited(current => rememberPrimary(current, from))
+      setCatalogKeep({ work, from, resume })
+      setView({ page: 'catalog', work, from, resume })
+    },
+    openChapter(work, chapters, index, from) {
+      const page = work.kind === 'manga'
+        ? 'read-manga'
+        : work.kind === 'video'
+          ? 'play-video'
+          : work.kind === 'audio'
+            ? 'play-audio'
+            : 'read-novel'
+      setCatalogKeep({ work, from, resume: false })
+      setView({ page, work, chapters, index, from })
+    },
+    back() {
+      const current = viewRef.current
+      if (current.page === 'catalog') {
+        setCatalogKeep(null)
+        setView({ page: current.from })
+        return
       }
-      if (!waiting && body.rejected.length > 0) {
-        setError(body.rejected.map(item => `${item.name}：${item.reason}`).join(' '))
+      if (current.page === 'read-novel' || current.page === 'read-manga' || current.page === 'play-video' || current.page === 'play-audio') {
+        setCatalogKeep({ work: current.work, from: current.from, resume: false })
+        setView({ page: 'catalog', work: current.work, from: current.from, resume: false })
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusy(false)
+    },
+    go(page) {
+      setCatalogKeep(null)
+      setVisited(current => rememberPrimary(current, page))
+      setView({ page })
+    },
+    openDiscover(kind, sourceId) {
+      setPendingDiscoverId(sourceId)
+      setCatalogKeep(null)
+      setVisited(current => rememberPrimary(current, kind))
+      setView({ page: kind })
+    },
+    clearPendingDiscover() {
+      setPendingDiscoverId(null)
     }
-  }
+  }), [settings, dataDir, pendingDiscoverId])
 
-  async function toggle(source: SourceItem) {
-    setBusy(true)
-    setError(null)
-    try {
-      const body = await readJson<{ sources: SourceItem[] }>(await fetch('/api/taichi-dsh-media/sources/enabled', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ id: source.id, enabled: !source.enabled })
-      }))
-      setSources(body.sources)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const visible = (sources ?? []).filter(source => filter === 'all' || source.kind === filter)
-  const needsChoice = pending?.needsKind || pending?.needsConfirm
+  const primary = isPrimary(view) ? view.page : null
+  const railCurrent = primary ?? (
+    view.page === 'catalog' || isReader(view) ? view.from : null
+  )
+  const reading = view.page === 'read-novel' || view.page === 'read-manga'
+  const bgClass = reading ? readingBackgroundClass(settings.readingBackground) : ''
+  const heading = view.page === 'catalog'
+    ? view.work.name
+    : isReader(view)
+      ? view.chapters[view.index]?.name || view.work.name
+      : t(TITLE_KEY[view.page])
+  const canShowAi = Boolean(conversation)
+  const items = navItems()
+  const showCatalog = Boolean(catalogKeep) && (view.page === 'catalog' || isReader(view))
+  const catalogActive = view.page === 'catalog'
 
   return (
-    <main style={{
-      display: 'flex',
-      flexDirection: 'column',
-      height: '100%',
-      minHeight: 0,
-      boxSizing: 'border-box',
-      padding: '20px 24px',
-      gap: 16,
-      overflow: 'auto'
-    }}>
-      <header data-dsh-workbench-toolbar="" style={{
-        display: 'flex',
-        alignItems: 'baseline',
-        justifyContent: 'space-between',
-        gap: 12,
-        flexWrap: 'wrap'
-      }}>
-        <div style={{ minWidth: 0 }}>
-          <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600 }}>多阅</h1>
-          <p style={{ margin: '6px 0 0', opacity: 0.72, fontSize: 13 }}>
-            导入 any-reader / 亦搜规则。图集和壁纸与漫画同属一类。
-          </p>
-        </div>
-      </header>
-
-      <section style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
-        <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>导入</h2>
-        <textarea
-          value={text}
-          onChange={event => { setText(event.target.value); setPending(null) }}
-          placeholder="粘贴亦搜 JSON、JSON 数组或 eso:// 规则"
-          aria-label="规则文本"
-          style={{
-            width: '100%',
-            minHeight: 120,
-            boxSizing: 'border-box',
-            resize: 'vertical',
-            padding: 10,
-            font: 'inherit'
-          }}
-        />
-        {needsChoice ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {pending?.needsKind ? (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }} role="group" aria-label="规则类型">
-                {KINDS.map(item => (
-                  <button key={item} type="button" aria-pressed={kind === item} disabled={busy} onClick={() => setKind(item)}>
-                    {KIND_LABEL[item]}
-                  </button>
-                ))}
+    <div className={['tdm-root', bgClass].filter(Boolean).join(' ')}>
+      <nav className="tdm-rail" aria-label={t('navAria')}>
+        <div className="tdm-rail__brand">{t('brand')}</div>
+        {items.map(item => (
+          <button
+            key={item.id}
+            type="button"
+            className="tdm-rail__item"
+            aria-current={railCurrent === item.id ? 'page' : undefined}
+            onClick={() => shell.go(item.id)}
+          >
+            <item.Icon size={18} />
+            <span>{t(item.labelKey)}</span>
+          </button>
+        ))}
+      </nav>
+      <div className="tdm-main">
+        <div className="tdm-stage">
+          <header className="tdm-toolbar" data-dsh-workbench-toolbar="">
+            {primary === null ? (
+              <IconButton
+                variant="outline"
+                label={t('back')}
+                icon={<primitives.IconChevronLeftOutlineRegular size={14} />}
+                onClick={() => shell.back()}
+              />
+            ) : null}
+            <h1 className="tdm-toolbar__title">{heading}</h1>
+            <div className="tdm-toolbar__actions">
+              {canShowAi ? (
+                <IconButton
+                  variant={showAi ? 'primary' : 'outline'}
+                  label={showAi ? t('aiAssistHide') : t('aiAssist')}
+                  pressed={showAi}
+                  icon={<primitives.IconNewChatOutlineRegular size={14} />}
+                  onClick={() => setShowAi(current => !current)}
+                />
+              ) : null}
+            </div>
+          </header>
+          <div className="tdm-body">
+            {visited.has('library') ? (
+              <div className="tdm-page-slot" hidden={primary !== 'library'}>
+                <LibraryPage shell={shell} from="library" active={primary === 'library'} />
               </div>
             ) : null}
-            {pending?.needsConfirm ? (
-              <p style={{ margin: 0 }}>
-                这些规则里的脚本会在本机执行，并能发起网络请求。确认后才会保存。
-              </p>
+            {visited.has('search') ? (
+              <div className="tdm-page-slot" hidden={primary !== 'search'}>
+                <SearchPage shell={shell} from="search" />
+              </div>
             ) : null}
-            {pending && pending.preview.length > 0 ? (
-              <ul style={{ margin: 0, paddingLeft: 18 }}>
-                {pending.preview.map((item, index) => (
-                  <li key={`${item.name}-${index}`}>{item.name}{item.kind ? ` · ${KIND_LABEL[item.kind]}` : ' · 待选类型'}</li>
-                ))}
-              </ul>
+            {visited.has('novel') ? (
+              <div className="tdm-page-slot" hidden={primary !== 'novel'}>
+                <DiscoverPage kind="novel" shell={shell} from="novel" active={primary === 'novel'} />
+              </div>
             ) : null}
-          </div>
-        ) : null}
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-          <button
-            type="button"
-            disabled={busy || text.trim() === '' || (pending?.needsKind === true && kind === '')}
-            onClick={() => submitImport(pending?.needsConfirm === true)}
-          >
-            {pending?.needsConfirm ? '确认并导入' : '导入'}
-          </button>
-        </div>
-        {pending && pending.rejected.length > 0 ? (
-          <ul style={{ margin: 0, paddingLeft: 18, color: 'var(--dsh-color-danger, #c23)' }}>
-            {pending.rejected.map((item, index) => (
-              <li key={`${item.name}-${index}`}>{item.name}：{item.reason}</li>
-            ))}
-          </ul>
-        ) : null}
-        {error ? <p style={{ margin: 0, color: 'var(--dsh-color-danger, #c23)' }}>{error}</p> : null}
-        {notice ? <p style={{ margin: 0 }}>{notice}</p> : null}
-      </section>
+            {visited.has('manga') ? (
+              <div className="tdm-page-slot" hidden={primary !== 'manga'}>
+                <DiscoverPage kind="manga" shell={shell} from="manga" active={primary === 'manga'} />
+              </div>
+            ) : null}
+            {visited.has('video') ? (
+              <div className="tdm-page-slot" hidden={primary !== 'video'}>
+                <DiscoverPage kind="video" shell={shell} from="video" active={primary === 'video'} />
+              </div>
+            ) : null}
+            {visited.has('audio') ? (
+              <div className="tdm-page-slot" hidden={primary !== 'audio'}>
+                <DiscoverPage kind="audio" shell={shell} from="audio" active={primary === 'audio'} />
+              </div>
+            ) : null}
+            {visited.has('rules') ? (
+              <div className="tdm-page-slot" hidden={primary !== 'rules'}>
+                <RulesPage shell={shell} active={primary === 'rules'} />
+              </div>
+            ) : null}
+            {visited.has('settings') ? (
+              <div className="tdm-page-slot" hidden={primary !== 'settings'}>
+                <SettingsPage shell={shell} />
+              </div>
+            ) : null}
 
-      <section style={{ minWidth: 0 }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 8 }}>
-          <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>源</h2>
-          <div role="group" aria-label="按类型筛选" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            <button type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>全部</button>
-            {KINDS.map(item => (
-              <button key={item} type="button" aria-pressed={filter === item} onClick={() => setFilter(item)}>
-                {KIND_LABEL[item]}
-              </button>
-            ))}
+            {showCatalog && catalogKeep ? (
+              <div
+                className="tdm-page-slot"
+                hidden={!catalogActive}
+              >
+                <CatalogPage
+                  key={`${catalogKeep.work.sourceId}:${catalogKeep.work.url}`}
+                  shell={shell}
+                  work={catalogKeep.work}
+                  from={catalogKeep.from}
+                  resume={catalogActive ? catalogKeep.resume : false}
+                />
+              </div>
+            ) : null}
+
+            {view.page === 'read-novel' ? (
+              <div className="tdm-page-slot">
+                <NovelReader shell={shell} work={view.work} chapters={view.chapters} index={view.index} from={view.from} />
+              </div>
+            ) : null}
+            {view.page === 'read-manga' ? (
+              <div className="tdm-page-slot">
+                <MangaReader shell={shell} work={view.work} chapters={view.chapters} index={view.index} from={view.from} />
+              </div>
+            ) : null}
+            {view.page === 'play-video' ? (
+              <div className="tdm-page-slot">
+                <VideoPlayer shell={shell} work={view.work} chapters={view.chapters} index={view.index} from={view.from} />
+              </div>
+            ) : null}
+            {view.page === 'play-audio' ? (
+              <div className="tdm-page-slot">
+                <AudioPlayer shell={shell} work={view.work} chapters={view.chapters} index={view.index} from={view.from} />
+              </div>
+            ) : null}
           </div>
         </div>
-        {sources === null ? (
-          <p style={{ margin: 0, opacity: 0.72 }}>正在加载源列表…</p>
-        ) : visible.length === 0 ? (
-          <p style={{ margin: 0, opacity: 0.72 }}>
-            {sources.length === 0 ? '还没有导入任何源。' : '这一类还没有源。'}
-          </p>
-        ) : (
-          <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {visible.map(source => (
-              <li key={source.id} style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', minWidth: 0 }}>
-                <span style={{ fontWeight: 600, minWidth: 0, overflowWrap: 'anywhere' }}>{source.name}</span>
-                <span style={{ opacity: 0.72 }}>{KIND_LABEL[source.kind]}</span>
-                {source.author ? <span style={{ opacity: 0.72, overflowWrap: 'anywhere' }}>{source.author}</span> : null}
-                {source.browserRequired ? <span>当前不支持</span> : null}
-                {!source.enabled ? <span style={{ opacity: 0.72 }}>已停用</span> : null}
-                <button type="button" disabled={busy} aria-pressed={source.enabled} onClick={() => toggle(source)}>
-                  {source.enabled ? '停用' : '启用'}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-    </main>
+        {showAi && conversation ? (
+          <aside className="tdm-conversation">{conversation}</aside>
+        ) : null}
+      </div>
+    </div>
   )
 }
 
-export const inject = ['desktopWorkbenches']
+function PanelHost(props: PanelProps & { t: Translate }) {
+  return (
+    <LocaleProvider t={props.t}>
+      <BusinessPanel {...props} />
+    </LocaleProvider>
+  )
+}
+
+function isPrimary(view: ViewState): view is { page: PrimaryView } {
+  return PRIMARY_PAGES.includes(view.page as PrimaryView)
+}
+
+function isReader(view: ViewState): view is { page: 'read-novel' | 'read-manga' | 'play-video' | 'play-audio', work: Work, chapters: Chapter[], index: number, from: PrimaryView } {
+  return view.page === 'read-novel' || view.page === 'read-manga' || view.page === 'play-video' || view.page === 'play-audio'
+}
+
+export const inject = ['desktopWorkbenches', 'locale']
 
 export function apply(ctx: {
-  effect: (factory: () => (() => void) | void) => void
+  effect: (factory: () => (() => void) | void, label?: string) => void
+  locale: {
+    register: (namespace: string, dicts: { zh: Record<string, string>, en: Record<string, string> }) => unknown
+    bind: (namespace: string) => Translate
+  }
   desktopWorkbenches: {
     register: (
       options: {
@@ -276,10 +359,21 @@ export function apply(ctx: {
     ) => () => void
   }
 }) {
+  ensureStyles()
+
+  const gaps = missingPrimitives(primitives as unknown as Record<string, unknown>)
+  if (gaps.length > 0) {
+    console.error(`[taichi-dsh-media] missing primitives: ${gaps.join(', ')}`)
+    return
+  }
+
+  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'taichi-dsh-media: dictionaries')
+  const t = ctx.locale.bind(NS)
+
   ctx.effect(() => ctx.desktopWorkbenches.register({
-    title: '多阅',
-    description: '导入 any-reader / 亦搜规则。漫画、图集和壁纸为同一类，另有小说、影视与音频。',
+    title: t('brand'),
+    description: t('brandDescription'),
     customFrame: true,
     headerLayout: 'compact'
-  }, BusinessPanel))
+  }, props => <PanelHost {...props} t={t} />), 'taichi-dsh-media: workbench')
 }

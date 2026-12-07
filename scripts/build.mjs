@@ -39,7 +39,10 @@ await esbuild.build({
       jsxFragmentFactory: 'React.Fragment'
     }
   },
-  external: ['react'],
+  external: [
+    'react',
+    '@deepseek-ai/dsh-client-ui-primitives'
+  ],
   logLevel: 'info',
   banner: {
     js: `window.__ModuleLoader__.load({ id: ${JSON.stringify(packageName)}, factory: (require) => {\nvar module = { exports: {} }; var exports = module.exports;`

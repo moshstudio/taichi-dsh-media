@@ -1,5 +1,9 @@
 import Schema from '@deepseek-ai/schemastery'
-import { ImportError, importSources, isMediaKind, listSources, setSourceEnabled } from '../src/server/sources.ts'
+import { loadChapters, loadContent, loadDiscover, loadDiscoverMap, searchCatalog } from '../src/server/catalog.ts'
+import { ImportError, batchSources, deleteSource, exportRules, importSources, isMediaKind, listSources, readStoredRule, setSourceEnabled, setSourceKind } from '../src/server/sources.ts'
+import { readLibrary, updateLibrary } from '../src/server/library.ts'
+import { proxyMedia } from '../src/server/media.ts'
+import { readSettings, writeSettings } from '../src/server/settings.ts'
 
 export const name = 'taichi-dsh-media'
 export const inject = ['connection']
@@ -22,10 +26,9 @@ export function apply(ctx: FetchContext, config: MediaConfig) {
     requestBody: 'buffered',
     async fetch() {
       try {
-        const sources = await listSources(config.root)
-        return json({ sources })
+        return json({ sources: await listSources(config.root) })
       } catch (error) {
-        return fail(ctx, error, '无法读取源列表。')
+        return fail(ctx, error, '无法读取源列表。', 'LIST_FAILED')
       }
     }
   })
@@ -37,9 +40,9 @@ export function apply(ctx: FetchContext, config: MediaConfig) {
     async fetch(request: BodyRequest) {
       try {
         const body = await readJson(request)
-        if (typeof body.text !== 'string') throw new ImportError('请提交要导入的规则文本。')
+        if (typeof body.text !== 'string') throw new ImportError('请提交要导入的规则文本。', 400, 'MISSING_TEXT')
         const kind = body.kind == null || body.kind === '' ? null : body.kind
-        if (kind !== null && !isMediaKind(kind)) throw new ImportError('请在漫画、小说、影视、音频里选择类型。')
+        if (kind !== null && !isMediaKind(kind)) throw new ImportError('请在漫画、小说、影视、音频里选择类型。', 400, 'BAD_KIND')
         const outcome = await importSources(config.root, body.text, {
           kind,
           confirmed: body.confirmed === true
@@ -47,7 +50,22 @@ export function apply(ctx: FetchContext, config: MediaConfig) {
         const { ready: _ready, ...publicOutcome } = outcome
         return json(publicOutcome)
       } catch (error) {
-        return fail(ctx, error, '无法导入规则。')
+        return fail(ctx, error, '无法导入规则。', 'IMPORT_FAILED')
+      }
+    }
+  })
+
+  ctx.connection.fetch.register({
+    path: '/api/taichi-dsh-media/sources/delete',
+    methods: ['POST'],
+    requestBody: 'buffered',
+    async fetch(request: BodyRequest) {
+      try {
+        const body = await readJson(request)
+        if (typeof body.id !== 'string') throw new ImportError('请指定要删除的源。', 400, 'MISSING_ID')
+        return json({ sources: await deleteSource(config.root, body.id) })
+      } catch (error) {
+        return fail(ctx, error, '无法删除规则。', 'DELETE_FAILED')
       }
     }
   })
@@ -60,33 +78,230 @@ export function apply(ctx: FetchContext, config: MediaConfig) {
       try {
         const body = await readJson(request)
         if (typeof body.id !== 'string' || typeof body.enabled !== 'boolean') {
-          throw new ImportError('请指定要启用或停用的源。')
+          throw new ImportError('请指定要启用或停用的源。', 400, 'BAD_ENABLED')
         }
-        const sources = await setSourceEnabled(config.root, body.id, body.enabled)
-        return json({ sources })
+        return json({ sources: await setSourceEnabled(config.root, body.id, body.enabled) })
       } catch (error) {
-        return fail(ctx, error, '无法更新源的启用状态。')
+        return fail(ctx, error, '无法更新源的启用状态。', 'ENABLE_FAILED')
+      }
+    }
+  })
+
+  ctx.connection.fetch.register({
+    path: '/api/taichi-dsh-media/sources/batch',
+    methods: ['POST'],
+    requestBody: 'buffered',
+    async fetch(request: BodyRequest) {
+      try {
+        const body = await readJson(request)
+        if (typeof body.action !== 'string') throw new ImportError('请选择启用、停用或删除。', 400, 'BAD_ACTION')
+        return json({ sources: await batchSources(config.root, body.action, body.ids) })
+      } catch (error) {
+        return fail(ctx, error, '无法更新这些源。', 'BATCH_FAILED')
+      }
+    }
+  })
+
+  ctx.connection.fetch.register({
+    path: '/api/taichi-dsh-media/sources/rule',
+    methods: ['POST'],
+    requestBody: 'buffered',
+    async fetch(request: BodyRequest) {
+      try {
+        const body = await readJson(request)
+        if (typeof body.id !== 'string') throw new ImportError('请指定源。', 400, 'MISSING_ID')
+        return json(await readStoredRule(config.root, body.id))
+      } catch (error) {
+        return fail(ctx, error, '无法读取这条规则。', 'RULE_UNREADABLE')
+      }
+    }
+  })
+
+  ctx.connection.fetch.register({
+    path: '/api/taichi-dsh-media/sources/kind',
+    methods: ['POST'],
+    requestBody: 'buffered',
+    async fetch(request: BodyRequest) {
+      try {
+        const body = await readJson(request)
+        if (typeof body.id !== 'string') throw new ImportError('请指定源。', 400, 'MISSING_ID')
+        if (!isMediaKind(body.kind)) throw new ImportError('请在漫画、小说、影视、音频里选择类型。', 400, 'BAD_KIND')
+        return json({ sources: await setSourceKind(config.root, body.id, body.kind) })
+      } catch (error) {
+        return fail(ctx, error, '无法更新规则类型。', 'KIND_FAILED')
+      }
+    }
+  })
+
+  ctx.connection.fetch.register({
+    path: '/api/taichi-dsh-media/sources/export',
+    methods: ['POST'],
+    requestBody: 'buffered',
+    async fetch(request: BodyRequest) {
+      try {
+        const body = await readJson(request)
+        return json({ rules: await exportRules(config.root, body.ids) })
+      } catch (error) {
+        return fail(ctx, error, '无法导出规则。', 'EXPORT_FAILED')
+      }
+    }
+  })
+
+  ctx.connection.fetch.register({
+    path: '/api/taichi-dsh-media/search',
+    methods: ['POST'],
+    requestBody: 'buffered',
+    async fetch(request: BodyRequest) {
+      try {
+        const body = await readJson(request)
+        return json(await searchCatalog(config.root, body))
+      } catch (error) {
+        return fail(ctx, error, '搜索失败。')
+      }
+    }
+  })
+
+  ctx.connection.fetch.register({
+    path: '/api/taichi-dsh-media/discover-map',
+    methods: ['POST'],
+    requestBody: 'buffered',
+    async fetch(request: BodyRequest) {
+      try {
+        const body = await readJson(request)
+        return json(await loadDiscoverMap(config.root, body.sourceId))
+      } catch (error) {
+        return fail(ctx, error, '无法读取发现分类。')
+      }
+    }
+  })
+
+  ctx.connection.fetch.register({
+    path: '/api/taichi-dsh-media/discover',
+    methods: ['POST'],
+    requestBody: 'buffered',
+    async fetch(request: BodyRequest) {
+      try {
+        const body = await readJson(request)
+        return json(await loadDiscover(config.root, body.sourceId, body.value, body.page))
+      } catch (error) {
+        return fail(ctx, error, '无法读取发现列表。')
+      }
+    }
+  })
+
+  ctx.connection.fetch.register({
+    path: '/api/taichi-dsh-media/chapters',
+    methods: ['POST'],
+    requestBody: 'buffered',
+    async fetch(request: BodyRequest) {
+      try {
+        const body = await readJson(request)
+        return json(await loadChapters(config.root, body.sourceId, body.url, body.page))
+      } catch (error) {
+        return fail(ctx, error, '无法读取目录。')
+      }
+    }
+  })
+
+  ctx.connection.fetch.register({
+    path: '/api/taichi-dsh-media/content',
+    methods: ['POST'],
+    requestBody: 'buffered',
+    async fetch(request: BodyRequest) {
+      try {
+        const body = await readJson(request)
+        return json(await loadContent(config.root, body.sourceId, body.url))
+      } catch (error) {
+        return fail(ctx, error, '无法读取内容。')
+      }
+    }
+  })
+
+  ctx.connection.fetch.register({
+    path: '/api/taichi-dsh-media/library',
+    methods: ['GET', 'POST'],
+    requestBody: 'buffered',
+    async fetch(request: BodyRequest) {
+      try {
+        if (request.method === 'GET') return json(await readLibrary(config.root))
+        const body = await readJson(request)
+        const payload = body.action === 'clear-history'
+          ? null
+          : body.action === 'unfavorite' || body.action === 'remove-history'
+            ? body
+            : body.entry
+        return json(await updateLibrary(config.root, body.action, payload))
+      } catch (error) {
+        return fail(ctx, error, request.method === 'GET' ? '无法读取书架。' : '无法更新书架。')
+      }
+    }
+  })
+
+  ctx.connection.fetch.register({
+    path: '/api/taichi-dsh-media/media',
+    methods: ['GET'],
+    requestBody: 'buffered',
+    async fetch(request: BodyRequest) {
+      try {
+        const current = requestUrl(request)
+        return await proxyMedia(
+          config.root,
+          current.searchParams.get('sourceId') || '',
+          current.searchParams.get('url') || '',
+          request.headers.get('range')
+        )
+      } catch (error) {
+        return fail(ctx, error, '无法读取媒体。')
+      }
+    }
+  })
+
+  ctx.connection.fetch.register({
+    path: '/api/taichi-dsh-media/settings',
+    methods: ['GET', 'POST'],
+    requestBody: 'buffered',
+    async fetch(request: BodyRequest) {
+      try {
+        if (request.method === 'GET') {
+          return json({ settings: await readSettings(config.root), dataDir: config.root })
+        }
+        const body = await readJson(request)
+        return json({ settings: await writeSettings(config.root, body), dataDir: config.root })
+      } catch (error) {
+        return fail(ctx, error, request.method === 'GET' ? '无法读取设置。' : '无法保存设置。')
       }
     }
   })
 }
 
 interface BodyRequest {
+  method?: string
+  url?: string
   text: () => Promise<string>
   headers: { get: (name: string) => string | null }
 }
 
+function requestUrl(request: BodyRequest) {
+  const raw = request.url || ''
+  try {
+    return new URL(raw)
+  } catch {
+    return new URL(raw || '/', 'http://localhost')
+  }
+}
+
 async function readJson(request: BodyRequest): Promise<Record<string, unknown>> {
   const length = Number(request.headers.get('content-length'))
-  if (Number.isFinite(length) && length > MAX_BODY) throw new ImportError('规则内容过大。', 413)
+  if (Number.isFinite(length) && length > MAX_BODY) throw new ImportError('规则内容过大。', 413, 'RULE_TOO_LARGE')
   const text = await request.text()
-  if (text.length > MAX_BODY) throw new ImportError('规则内容过大。', 413)
+  if (text.length > MAX_BODY) throw new ImportError('规则内容过大。', 413, 'RULE_TOO_LARGE')
   try {
     const parsed = JSON.parse(text) as unknown
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('invalid')
     return parsed as Record<string, unknown>
-  } catch {
-    throw new ImportError('请求格式不正确。')
+  } catch (error) {
+    if (error instanceof ImportError) throw error
+    throw new ImportError('请求格式不正确。', 400, 'BAD_REQUEST')
   }
 }
 
@@ -94,7 +309,7 @@ function json(body: unknown, status = 200) {
   return Response.json(body, { status, headers: { 'cache-control': 'no-store' } })
 }
 
-function fail(ctx: FetchContext, error: unknown, fallback: string) {
+function fail(ctx: FetchContext, error: unknown, fallback: string, code = '') {
   const status = typeof (error as { status?: number }).status === 'number'
     ? (error as { status: number }).status
     : 500
@@ -104,7 +319,27 @@ function fail(ctx: FetchContext, error: unknown, fallback: string) {
       ? error.message
       : fallback
   if (status >= 500) ctx.logger?.warn?.('taichi-dsh-media: %s', error instanceof Error ? error.message : String(error))
-  return json({ error: message }, status)
+  const resolved = error instanceof ImportError && error.code ? error.code : code
+  return json(resolved ? { error: message, code: resolved } : { error: message }, status)
 }
 
-export { importSources, listSources, setSourceEnabled }
+export {
+  importSources,
+  listSources,
+  setSourceEnabled,
+  setSourceKind,
+  batchSources,
+  exportRules,
+  readStoredRule,
+  deleteSource,
+  proxyMedia,
+  searchCatalog,
+  loadDiscoverMap,
+  loadDiscover,
+  loadChapters,
+  loadContent,
+  readLibrary,
+  updateLibrary,
+  readSettings,
+  writeSettings
+}

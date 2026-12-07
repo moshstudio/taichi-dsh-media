@@ -12,11 +12,14 @@ export interface ImportPreview {
   author: string
   hasScript: boolean
   browserRequired: boolean
+  replacing: boolean
+  willAdd: boolean
 }
 
 export interface ImportRejection {
   name: string
   reason: string
+  code?: string
 }
 
 export interface PreparedRule {
@@ -37,11 +40,13 @@ export interface ImportPlan {
 
 export class ImportError extends Error {
   status: number
+  code: string
 
-  constructor(message: string, status = 400) {
+  constructor(message: string, status = 400, code = '') {
     super(message)
     this.name = 'ImportError'
     this.status = status
+    this.code = code
   }
 }
 
@@ -56,17 +61,32 @@ export function isMediaKind(value: unknown): value is MediaKind {
   return typeof value === 'string' && (MEDIA_KINDS as string[]).includes(value)
 }
 
-export function planImport(text: string, options: { kind?: MediaKind | null, confirmed?: boolean }): ImportPlan {
-  const rules = parseRuleText(text)
-  if (rules.length === 0) throw new ImportError('没有识别到规则。请粘贴亦搜 JSON、JSON 数组或 eso:// 规则。')
+export function contentTypeForKind(kind: MediaKind): number {
+  return KIND_CONTENT_TYPE[kind]
+}
 
-  const rejected: ImportRejection[] = []
+export function planImport(text: string, options: {
+  kind?: MediaKind | null
+  confirmed?: boolean
+  existingIds?: ReadonlySet<string>
+}): ImportPlan {
+  const { rules, rejected: parseRejected } = parseRuleText(text)
+  if (rules.length === 0 && parseRejected.length === 0) {
+    throw new ImportError('没有识别到规则。请粘贴亦搜 JSON、JSON 数组或 eso:// 规则。', 400, 'NO_RULE')
+  }
+
+  const rejected: ImportRejection[] = [...parseRejected]
   const preview: ImportPreview[] = []
   const ready: PreparedRule[] = []
   let needsKind = false
   let needsConfirm = false
   const chosen = options.kind ?? null
   const confirmed = options.confirmed === true
+  const existingIds = options.existingIds
+
+  if (rules.length === 0) {
+    return { needsConfirm: false, needsKind: false, rejected, preview, ready }
+  }
 
   for (const raw of rules) {
     const name = stringField(raw.name) || '未命名源'
@@ -77,70 +97,102 @@ export function planImport(text: string, options: { kind?: MediaKind | null, con
     const mapped = contentType === null ? null : kindForContentType(contentType)
 
     if (mapped === 'unsupported') {
-      rejected.push({ name, reason: `内容类型 ${contentType} 第一版不支持。` })
+      rejected.push({
+        name,
+        reason: `内容类型 ${contentType} 第一版不支持。`,
+        code: 'UNSUPPORTED_TYPE'
+      })
       continue
     }
 
+    const rawId = stringField(raw.id)
+    const safeId = isSafeRuleId(rawId)
     const kind = mapped ?? chosen
-    preview.push({
+    const item: ImportPreview = {
       name,
       kind,
       host,
       author,
       hasScript: flags.hasScript,
-      browserRequired: flags.browserRequired
-    })
+      browserRequired: flags.browserRequired,
+      replacing: safeId && (existingIds?.has(rawId) ?? false),
+      willAdd: !safeId
+    }
 
     if (kind === null) {
       needsKind = true
+      preview.push(item)
       continue
     }
     if (flags.hasScript && !confirmed) {
       needsConfirm = true
+      preview.push(item)
       continue
     }
 
-    const id = safeRuleId(stringField(raw.id))
+    const id = safeId ? rawId : randomUUID()
     const storedType = mapped === null ? KIND_CONTENT_TYPE[kind] : contentType
-    ready.push({
-      id,
-      kind,
-      hasScript: flags.hasScript,
-      browserRequired: flags.browserRequired,
-      rule: createRule({ ...raw, id, contentType: storedType ?? KIND_CONTENT_TYPE[kind] })
-    })
+    try {
+      const rule = createRule({ ...raw, id, contentType: storedType ?? KIND_CONTENT_TYPE[kind] })
+      preview.push(item)
+      ready.push({
+        id,
+        kind,
+        hasScript: flags.hasScript,
+        browserRequired: flags.browserRequired,
+        rule
+      })
+    } catch (error) {
+      rejected.push({
+        name,
+        reason: error instanceof Error && error.message ? error.message : '无法保存这条规则。',
+        code: 'RULE_BUILD'
+      })
+    }
   }
-
-  if (needsKind || needsConfirm) ready.length = 0
 
   return { needsConfirm, needsKind, rejected, preview, ready }
 }
 
-function parseRuleText(text: string): Array<Record<string, unknown>> {
-  const trimmed = text.trim()
-  if (!trimmed) throw new ImportError('请先粘贴规则。')
-  if (/^https?:\/\//i.test(trimmed)) {
-    throw new ImportError('请粘贴规则 JSON 或 eso:// 文本，不要只粘贴链接。')
-  }
-  if (isEsoStr(trimmed)) return [decodeOne(trimmed)]
+function parseRuleText(text: string): { rules: Array<Record<string, unknown>>, rejected: ImportRejection[] } {
+  const trimmed = stripBom(text).trim()
+  if (!trimmed) throw new ImportError('请先粘贴规则。', 400, 'EMPTY_PASTE')
+  if (isEsoStr(trimmed)) return { rules: [decodeOne(trimmed)], rejected: [] }
   if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) {
     const lines = trimmed.split(/\s+/).filter(part => isEsoStr(part))
-    if (lines.length > 0) return lines.map(decodeOne)
-    throw new ImportError('导入格式不支持。请粘贴亦搜 JSON、JSON 数组或 eso:// 规则。')
+    if (lines.length > 0) return { rules: lines.map(decodeOne), rejected: [] }
+    throw new ImportError('导入格式不支持。请粘贴亦搜 JSON、JSON 数组或 eso:// 规则。', 400, 'BAD_FORMAT')
   }
 
   let parsed: unknown
   try {
     parsed = JSON.parse(trimmed)
   } catch {
-    throw new ImportError('JSON 无法解析。请粘贴亦搜 JSON、JSON 数组或 eso:// 规则。')
+    throw new ImportError('JSON 无法解析。请粘贴亦搜 JSON、JSON 数组或 eso:// 规则。', 400, 'BAD_JSON')
   }
   const items = Array.isArray(parsed) ? parsed : [parsed]
-  return items.map((item, index) => {
-    if (typeof item === 'string' && isEsoStr(item)) return decodeOne(item)
-    if (isRuleRecord(item)) return item
-    throw new ImportError(`第 ${index + 1} 条不是亦搜规则。`)
-  })
+  const rules: Array<Record<string, unknown>> = []
+  const rejected: ImportRejection[] = []
+  const soft = Array.isArray(parsed)
+  for (const [index, item] of items.entries()) {
+    try {
+      if (typeof item === 'string' && isEsoStr(item)) {
+        rules.push(decodeOne(item))
+        continue
+      }
+      if (isRuleRecord(item)) {
+        rules.push(item)
+        continue
+      }
+      throw new ImportError(`第 ${index + 1} 条不是亦搜规则。`, 400, 'NOT_RULE')
+    } catch (error) {
+      const reason = error instanceof ImportError ? error.message : `第 ${index + 1} 条不是亦搜规则。`
+      const code = error instanceof ImportError && error.code ? error.code : 'NOT_RULE'
+      if (!soft) throw error instanceof ImportError ? error : new ImportError(reason, 400, code)
+      rejected.push({ name: `第 ${index + 1} 条`, reason, code })
+    }
+  }
+  return { rules, rejected }
 }
 
 function decodeOne(text: string): Record<string, unknown> {
@@ -150,7 +202,15 @@ function decodeOne(text: string): Record<string, unknown> {
   } catch {
     // decodeRule throws on truncated or non-gzip payloads.
   }
-  throw new ImportError('eso:// 规则无法解码。')
+  throw new ImportError('eso:// 规则无法解码。', 400, 'ESO_DECODE')
+}
+
+function stripBom(text: string) {
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
+}
+
+function isSafeRuleId(id: string) {
+  return /^[\w.-]{1,200}$/.test(id)
 }
 
 function isRuleRecord(value: unknown): value is Record<string, unknown> {
@@ -201,7 +261,3 @@ function stringField(value: unknown) {
   return typeof value === 'string' ? value : ''
 }
 
-function safeRuleId(id: string) {
-  if (/^[\w.-]{1,200}$/.test(id)) return id
-  return randomUUID()
-}
