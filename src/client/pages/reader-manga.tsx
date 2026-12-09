@@ -168,6 +168,7 @@ export function MangaReader({
         title={chapterTitle}
         chapters={chapters}
         index={index}
+        kind="manga"
         prevLabel={t('mangaPrev')}
         nextLabel={t('mangaNext')}
         tocLabel={t('catalogToc')}

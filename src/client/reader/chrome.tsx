@@ -1,7 +1,7 @@
 import React from 'react'
 import { Button, IconChevronLeftOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useLocale } from '../locale-context.tsx'
-import type { Chapter } from '../types.ts'
+import type { Chapter, MediaKind } from '../types.ts'
 import { IconButton } from '../ui.tsx'
 import { TocPanel } from './panels.tsx'
 
@@ -11,6 +11,7 @@ export function ReaderChrome({
   title,
   chapters,
   index,
+  kind,
   prevLabel,
   nextLabel,
   tocLabel,
@@ -30,6 +31,7 @@ export function ReaderChrome({
   title: string
   chapters: Chapter[]
   index: number
+  kind: MediaKind
   prevLabel: string
   nextLabel: string
   /** Defaults to novel「章节」; other kinds should pass a catalog label. */
@@ -148,7 +150,7 @@ export function ReaderChrome({
               </Button>
             </header>
             {settingsOpen ? settingsContent : (
-              <TocPanel chapters={chapters} index={index} onJump={onJump} />
+              <TocPanel chapters={chapters} index={index} kind={kind} onJump={onJump} />
             )}
           </aside>
         </>

@@ -1,8 +1,9 @@
 import React from 'react'
+import { createPortal } from 'react-dom'
 import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import { AliveScope, useAliveController } from 'react-activation'
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
+import { HOST_SELECTOR, seatSidebar, type SidebarController } from './seat-sidebar.ts'
 import { api } from './api.ts'
 import { LocaleProvider, useLocale } from './locale-context.tsx'
 import { en } from './locale/en.ts'
@@ -67,7 +68,6 @@ const REQUIRED_PRIMITIVES = [
   'IconSettingsOutlineRegular',
   'IconChevronLeftOutlineRegular',
   'IconChevronRightOutlineRegular',
-  'IconSparkleRegular',
   'IconLoadingOutlineRegular',
   'IconWarningOutlineRegular',
   'IconArchiveOutlineRegular',
@@ -95,184 +95,49 @@ function navItems(): NavItem[] {
   ]
 }
 
-type WorkbenchWorkspace = {
-  workspaceId: string
-  title?: string
-}
-
-type WorkbenchEntry = {
-  id?: string
-}
-
-type WorkbenchService = {
-  ready?: boolean
-  blocked?: boolean
-  state: {
-    active: string | null
-    sessionBindings: Record<string, string>
-  }
-  run: (promise: Promise<unknown>) => void
-  currentSession: () => string | null | undefined
-  defaultWorkspace: (owner?: string | null) => WorkbenchWorkspace | undefined
-  visibleWorkspaces: (owner?: string | null) => WorkbenchWorkspace[]
-  newSession: (workspaceId?: string) => Promise<unknown>
-  newWorkspaceSession: () => Promise<unknown>
-  subscribe: (listener: () => void) => () => void
-  ctx?: {
-    sessions?: {
-      list: {
-        subscribe: (listener: () => void) => () => void
-        getSnapshot: () => unknown
-      }
-    }
-    workspaces?: {
-      list: {
-        subscribe: (listener: () => void) => () => void
-        getSnapshot: () => { items?: WorkbenchWorkspace[] }
-      }
-    }
-  }
-}
-
-type PanelProps = {
-  service?: WorkbenchService
-  entry?: WorkbenchEntry
-  conversation?: React.ReactNode
-  active?: boolean
-}
+const PANEL_ID = 'taichi-dsh-media'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
 
+type HostLayout = {
+  selectPanel?: (id: string | null) => void
+  panelInfo?: {
+    subscribe: (listener: () => void) => () => void
+    getSnapshot: () => { activePanelId?: string | null }
+  }
+}
+
+type PluginContext = {
+  effect: (factory: () => (() => void) | void, label?: string) => void
+  get?: (name: string) => HostLayout | undefined
+  locale: {
+    register: (namespace: string, dicts: { zh: Record<string, string>, en: Record<string, string> }) => unknown
+    bind: (namespace: string) => Translate
+  }
+  slots: {
+    inject: (name: string, factory: () => unknown) => void
+    register: (
+      options: {
+        name: string
+        id?: string
+        key?: string
+        order?: number
+        locale?: string
+        inject: () => Record<string, unknown>
+      },
+      component: (props: Record<string, unknown>) => React.ReactNode
+    ) => () => void
+  }
+}
+
+type MediaController = SidebarController & {
+  open: () => void
+  close: () => void
+  layout: () => HostLayout | undefined
+}
+
 function missingPrimitives(mod: Record<string, unknown>): string[] {
   return REQUIRED_PRIMITIVES.filter(name => mod[name] === undefined)
-}
-
-function useWorkbenchSession(service?: WorkbenchService, entry?: WorkbenchEntry) {
-  const subscribe = React.useCallback((listener: () => void) => {
-    if (!service) return () => {}
-    const unsubService = service.subscribe(listener)
-    const unsubSessions = service.ctx?.sessions?.list.subscribe(listener)
-    const unsubWorkspaces = service.ctx?.workspaces?.list.subscribe(listener)
-    return () => {
-      unsubService()
-      unsubSessions?.()
-      unsubWorkspaces?.()
-    }
-  }, [service])
-
-  const getSnapshot = React.useCallback(() => {
-    const owner = entry?.id || service?.state.active || null
-    const sessionId = service?.currentSession() || null
-    const bound = Boolean(owner && sessionId && service?.state.sessionBindings[sessionId] === owner)
-    const workspaces = service?.visibleWorkspaces(owner) || []
-    const defaultId = service?.defaultWorkspace(owner)?.workspaceId || workspaces[0]?.workspaceId || ''
-    return JSON.stringify({
-      owner,
-      sessionId,
-      bound,
-      ready: service?.ready !== false,
-      blocked: service?.blocked === true,
-      defaultId,
-      workspaces: workspaces.map(item => [item.workspaceId, item.title || item.workspaceId])
-    })
-  }, [entry?.id, service])
-
-  const raw = React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
-  return React.useMemo(() => {
-    const parsed = JSON.parse(raw) as {
-      owner: string | null
-      sessionId: string | null
-      bound: boolean
-      ready: boolean
-      blocked: boolean
-      defaultId: string
-      workspaces: Array<[string, string]>
-    }
-    return {
-      hasSession: parsed.bound,
-      ready: parsed.ready,
-      blocked: parsed.blocked,
-      defaultWorkspaceId: parsed.defaultId,
-      workspaces: parsed.workspaces.map(([workspaceId, title]) => ({ workspaceId, title }))
-    }
-  }, [raw])
-}
-
-function ConversationStart({
-  service,
-  workspaces,
-  defaultWorkspaceId,
-  disabled
-}: {
-  service: WorkbenchService
-  workspaces: WorkbenchWorkspace[]
-  defaultWorkspaceId: string
-  disabled: boolean
-}) {
-  const { t } = useLocale()
-  const [workspaceId, setWorkspaceId] = React.useState(defaultWorkspaceId)
-  const [busy, setBusy] = React.useState(false)
-  const chosen = workspaces.find(item => item.workspaceId === workspaceId) || workspaces[0]
-
-  React.useEffect(() => {
-    if (!workspaces.some(item => item.workspaceId === workspaceId)) {
-      setWorkspaceId(defaultWorkspaceId || workspaces[0]?.workspaceId || '')
-    }
-  }, [defaultWorkspaceId, workspaceId, workspaces])
-
-  const start = (action: () => Promise<unknown>) => {
-    if (busy || disabled) return
-    setBusy(true)
-    service.run(action().finally(() => setBusy(false)))
-  }
-
-  return (
-    <div className="tdm-conversation-empty">
-      <h2>{t('chatStartTitle')}</h2>
-      <p>{t('chatStartHint')}</p>
-      {chosen ? (
-        <div className="tdm-conversation-empty__workspace">
-          <label htmlFor="tdm-chat-workspace">{t('chatUseWorkspace')}</label>
-          <div className="tdm-conversation-empty__row">
-            <select
-              id="tdm-chat-workspace"
-              aria-label={t('chatUseWorkspace')}
-              value={chosen.workspaceId}
-              disabled={disabled || busy}
-              onChange={event => setWorkspaceId(event.target.value)}
-            >
-              {workspaces.map(item => (
-                <option key={item.workspaceId} value={item.workspaceId}>
-                  {item.title || item.workspaceId}
-                </option>
-              ))}
-            </select>
-            <Button
-              type="button"
-              variant="primary"
-              size="sm"
-              disabled={disabled || busy}
-              onClick={() => start(() => service.newSession(chosen.workspaceId))}
-            >
-              {busy ? t('chatStarting') : t('chatStart')}
-            </Button>
-          </div>
-        </div>
-      ) : null}
-      <div className="tdm-conversation-empty__new">
-        <p>{chosen ? t('chatNewWorkspaceHint') : t('chatPickWorkspaceHint')}</p>
-        <Button
-          type="button"
-          variant={chosen ? 'outline' : 'primary'}
-          size="sm"
-          disabled={disabled || busy}
-          onClick={() => start(() => service.newWorkspaceSession())}
-        >
-          {busy ? t('chatStarting') : t('chatNewWorkspace')}
-        </Button>
-      </div>
-    </div>
-  )
 }
 
 function dropIdsLater(dropById: (id: string) => Promise<boolean>, ids: string[]) {
@@ -297,14 +162,13 @@ function primaryFromPath(pathname: string): PrimaryView | null {
   return PRIMARY_PAGES.includes(page) ? page : null
 }
 
-function BusinessPanel({ conversation, service, entry }: PanelProps) {
+function MediaShell({ sidebarHost }: { sidebarHost: Element | null }) {
   const { t } = useLocale()
   const navigate = useNavigate()
   const location = useLocation()
   const { dropById } = useAliveController()
   const [settings, setSettings] = React.useState<MediaSettings>(DEFAULT_SETTINGS)
   const [dataDir, setDataDir] = React.useState('')
-  const [showAi, setShowAi] = React.useState(false)
   const [pendingDiscoverId, setPendingDiscoverId] = React.useState<string | null>(null)
   const [nowPlaying, setNowPlaying] = React.useState<PlaybackSession | null>(null)
   const locationRef = React.useRef(location)
@@ -318,7 +182,6 @@ function BusinessPanel({ conversation, service, entry }: PanelProps) {
   nowPlayingRef.current = nowPlaying
   const fillRef = React.useRef<(recipe: (current: ReadRouteState) => ReadRouteState) => void>(() => {})
   const fillAudioRef = React.useRef<(recipe: (current: PlaybackSession) => PlaybackSession) => void>(() => {})
-  const session = useWorkbenchSession(service, entry)
   const readState = location.pathname === '/read' && isReadState(location.state) ? location.state : null
   const catalogState = location.pathname === '/catalog' && isCatalogState(location.state) ? location.state : null
 
@@ -517,8 +380,6 @@ function BusinessPanel({ conversation, service, entry }: PanelProps) {
     : readState
       ? readState.chapters[readState.index]?.name || readState.work.name
       : t(TITLE_KEY[primary || 'library'])
-  const canShowAi = Boolean(conversation) || Boolean(service)
-  const items = navItems()
   const toolbarClass = [
     'tdm-toolbar',
     immerse ? 'tdm-toolbar--immerse' : '',
@@ -530,128 +391,206 @@ function BusinessPanel({ conversation, service, entry }: PanelProps) {
   ].filter(Boolean).join(' ')
 
   return (
-    <div className={rootClass}>
-      <nav className="tdm-rail" aria-label={t('navAria')}>
-        <div className="tdm-rail__brand">{t('brand')}</div>
-        {items.map(item => {
-          const selected = railCurrent === item.id
-          return (
-            <Button
-              key={item.id}
-              type="button"
-              variant="ghost"
-              className="tdm-rail__item"
-              aria-label={t(item.labelKey)}
-              aria-pressed={selected}
-              aria-current={selected ? 'page' : undefined}
-              onClick={() => shell.go(item.id)}
-            >
-              <item.Icon size={18} />
-              <span className="tdm-rail__item-label">{t(item.labelKey)}</span>
-            </Button>
-          )
-        })}
-      </nav>
-      <div className={nowPlaying ? 'tdm-shell tdm-shell--music' : 'tdm-shell'}>
-        <header className={toolbarClass} data-dsh-workbench-toolbar="">
-          {primary === null ? (
-            <IconButton
-              variant="outline"
-              label={t('back')}
-              icon={<primitives.IconChevronLeftOutlineRegular size={14} />}
-              onClick={() => shell.back()}
-            />
-          ) : null}
-          <h1 className="tdm-toolbar__title">{heading}</h1>
-          <div className="tdm-toolbar__actions">
-            {canShowAi ? (
+    <>
+      {sidebarHost ? createPortal(
+        <MediaNav railCurrent={railCurrent} onGo={id => shell.go(id)} />,
+        sidebarHost
+      ) : null}
+      <div className={rootClass} data-taichi-dsh-media="">
+        <div className={nowPlaying ? 'tdm-shell tdm-shell--music' : 'tdm-shell'}>
+          <header className={toolbarClass}>
+            {primary === null ? (
               <IconButton
-                variant={showAi ? 'primary' : 'outline'}
-                label={showAi ? t('aiAssistHide') : t('aiAssist')}
-                pressed={showAi}
-                icon={<primitives.IconSparkleRegular size={14} />}
-                onClick={() => setShowAi(current => !current)}
+                variant="outline"
+                label={t('back')}
+                icon={<primitives.IconChevronLeftOutlineRegular size={14} />}
+                onClick={() => shell.back()}
               />
             ) : null}
-          </div>
-        </header>
-        <div className="tdm-main">
-          <div className="tdm-stage">
-            <div className="tdm-body">
-              <AppRoutes shell={shell} />
+            <h1 className="tdm-toolbar__title">{heading}</h1>
+          </header>
+          <div className="tdm-main">
+            <div className="tdm-stage">
+              <div className="tdm-body">
+                <AppRoutes shell={shell} />
+              </div>
             </div>
           </div>
-          {canShowAi ? (
-            <aside
-              className="tdm-conversation"
-              hidden={!showAi}
-              aria-hidden={!showAi}
-            >
-              {session.hasSession || !service ? null : (
-                <ConversationStart
-                  service={service}
-                  workspaces={session.workspaces}
-                  defaultWorkspaceId={session.defaultWorkspaceId}
-                  disabled={!session.ready || session.blocked}
-                />
-              )}
-              {conversation}
-            </aside>
-          ) : null}
+          <MusicBar shell={shell} />
         </div>
-        <MusicBar shell={shell} />
       </div>
-    </div>
+    </>
   )
 }
 
-function PanelHost(props: PanelProps & { t: Translate }) {
+function MediaNav({
+  railCurrent,
+  onGo
+}: {
+  railCurrent: PrimaryView | MediaKind | null
+  onGo: (id: PrimaryView) => void
+}) {
+  const { t } = useLocale()
   return (
-    <LocaleProvider t={props.t}>
+    <nav data-tdm-nav="" aria-label={t('navAria')}>
+      {navItems().map(item => {
+        const selected = railCurrent === item.id
+        return (
+          <button
+            key={item.id}
+            type="button"
+            aria-label={t(item.labelKey)}
+            aria-current={selected ? 'page' : undefined}
+            onClick={() => onGo(item.id)}
+          >
+            <item.Icon size={16} />
+            <span>{t(item.labelKey)}</span>
+          </button>
+        )
+      })}
+    </nav>
+  )
+}
+
+function subscribePanel(controller: MediaController) {
+  return (listener: () => void) => controller.layout()?.panelInfo?.subscribe?.(listener) ?? (() => {})
+}
+
+function panelSnapshot(controller: MediaController) {
+  return () => controller.layout()?.panelInfo?.getSnapshot?.().activePanelId ?? null
+}
+
+function Page({ controller, t }: { controller: MediaController, t: Translate }) {
+  const openLocal = React.useSyncExternalStore(controller.subscribe, () => controller.getSnapshot().open)
+  const panel = React.useSyncExternalStore(subscribePanel(controller), panelSnapshot(controller))
+  const open = openLocal || panel === PANEL_ID
+  const [sidebarHost, setSidebarHost] = React.useState<Element | null>(null)
+
+  React.useLayoutEffect(() => { ensureStyles() }, [])
+  React.useEffect(() => {
+    const syncHost = () => setSidebarHost(document.querySelector(HOST_SELECTOR))
+    syncHost()
+    const observer = new MutationObserver(syncHost)
+    observer.observe(document.body, { childList: true, subtree: true })
+    return () => observer.disconnect()
+  }, [])
+
+  if (!open) return null
+
+  return (
+    <LocaleProvider t={t}>
       <AliveScope>
         <MemoryRouter initialEntries={['/library']}>
-          <BusinessPanel {...props} />
+          <MediaShell sidebarHost={sidebarHost} />
         </MemoryRouter>
       </AliveScope>
     </LocaleProvider>
   )
 }
 
-export const inject = ['desktopWorkbenches', 'locale']
-
-export function apply(ctx: {
-  effect: (factory: () => (() => void) | void, label?: string) => void
-  locale: {
-    register: (namespace: string, dicts: { zh: Record<string, string>, en: Record<string, string> }) => unknown
-    bind: (namespace: string) => Translate
-  }
-  desktopWorkbenches: {
-    register: (
-      options: {
-        title: string
-        description?: string
-        customFrame?: boolean
-        headerLayout?: 'default' | 'compact'
-      },
-      panel: (props: PanelProps) => React.ReactNode
-    ) => () => void
-  }
+function ActivityButton({
+  controller,
+  t,
+  bindTip
+}: {
+  controller: MediaController
+  t: Translate
+  bindTip?: (props: Record<string, unknown>) => Record<string, unknown>
 }) {
-  ensureStyles()
+  const selected = React.useSyncExternalStore(controller.subscribe, () => controller.getSnapshot().open)
+  const openPage = () => {
+    document.dispatchEvent(new Event('dsh-activity-home'))
+    document.dispatchEvent(new CustomEvent('dsh-activity-sidebar', { detail: { mode: 'expanded' } }))
+    controller.layout()?.selectPanel?.(PANEL_ID)
+    controller.open()
+  }
+  const props: Record<string, unknown> = {
+    type: 'button',
+    'data-dsh-activity': '',
+    'aria-label': t('brand'),
+    'aria-current': selected ? 'page' : undefined,
+    'data-selected': selected ? 'true' : 'false',
+    onClick: openPage
+  }
+  const buttonProps = (typeof bindTip === 'function' ? bindTip(props) : props) as React.ButtonHTMLAttributes<HTMLButtonElement>
+  return (
+    <button {...buttonProps}>
+      <span data-dsh-activity-glyph="" key={selected ? 'on' : 'off'}>
+        <ActivityGlyph selected={selected} />
+      </span>
+    </button>
+  )
+}
 
+function ActivityGlyph({ selected }: { selected: boolean }) {
+  return (
+    <span
+      className={selected ? 'tdm-activity-glyph tdm-activity-glyph--on' : 'tdm-activity-glyph'}
+      aria-hidden
+    >
+      阅
+    </span>
+  )
+}
+
+export const inject = ['slots', 'locale']
+
+export function apply(ctx: PluginContext) {
   const gaps = missingPrimitives(primitives as unknown as Record<string, unknown>)
   if (gaps.length > 0) {
     console.error(`[taichi-dsh-media] missing primitives: ${gaps.join(', ')}`)
     return
   }
 
-  ctx.effect(() => { ctx.locale.register(NS, { zh, en }) }, 'taichi-dsh-media: dictionaries')
+  const state = { open: false }
+  let cached = { open: state.open }
+  const listeners = new Set<() => void>()
+  const publish = () => {
+    cached = { open: state.open }
+    for (const listener of listeners) listener()
+  }
+  const controller: MediaController = {
+    open: () => { state.open = true; publish() },
+    close: () => { state.open = false; publish() },
+    layout: () => ctx.get?.('layout'),
+    subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener) },
+    getSnapshot: () => cached
+  }
   const t = ctx.locale.bind(NS)
 
-  ctx.effect(() => ctx.desktopWorkbenches.register({
-    title: t('brand'),
-    description: t('brandDescription'),
-    customFrame: true,
-    headerLayout: 'compact'
-  }, props => <PanelHost {...props} t={t} />), 'taichi-dsh-media: workbench')
+  ctx.effect(() => { ctx.locale.register(NS, { zh, en }) }, 'taichi-dsh-media: dictionaries')
+  ctx.effect(() => ensureStyles(), 'taichi-dsh-media: styles')
+  ctx.effect(() => {
+    const home = () => {
+      controller.close()
+      ctx.get?.('layout')?.selectPanel?.(null)
+    }
+    document.addEventListener('dsh-activity-home', home)
+    return () => document.removeEventListener('dsh-activity-home', home)
+  }, 'taichi-dsh-media: home')
+
+  ctx.slots.inject('shell.activity.main', () => ctx.slots.register({
+    name: 'shell.activity.main',
+    id: PANEL_ID,
+    order: 40,
+    locale: NS,
+    inject: () => ({ controller, t })
+  }, props => (
+    <ActivityButton
+      controller={props.controller as MediaController}
+      t={props.t as Translate}
+      bindTip={props.bindTip as ((value: Record<string, unknown>) => Record<string, unknown>) | undefined}
+    />
+  )))
+
+  ctx.effect(() => seatSidebar(controller), 'taichi-dsh-media: sidebar')
+
+  ctx.slots.inject('main', () => ctx.slots.register({
+    name: 'main',
+    key: PANEL_ID,
+    locale: NS,
+    inject: () => ({ controller, t })
+  }, props => (
+    <Page controller={props.controller as MediaController} t={props.t as Translate} />
+  )))
 }

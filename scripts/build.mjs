@@ -18,6 +18,7 @@ await esbuild.build({
   platform: 'node',
   target: 'node20',
   packages: 'external',
+  loader: { '.md': 'text' },
   logLevel: 'info'
 })
 

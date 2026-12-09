@@ -134,6 +134,7 @@ export function NovelReader({
         title={chapterTitle}
         chapters={chapters}
         index={index}
+        kind="novel"
         prevLabel={t('novelPrev')}
         nextLabel={t('novelNext')}
         settingsContent={<NovelSettingsPanel shell={shell} />}

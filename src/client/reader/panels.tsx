@@ -1,7 +1,12 @@
 import React from 'react'
 import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useLocale } from '../locale-context.tsx'
-import type { Chapter, ContentWidth, FontSize, LineHeight, ReadingBackground, Shell } from '../types.ts'
+import type { Chapter, ContentWidth, FontSize, LineHeight, MediaKind, ReadingBackground, Shell } from '../types.ts'
+import {
+  CATALOG_FILTER_EMPTY_KEY,
+  CATALOG_FILTER_PLACEHOLDER_KEY,
+  TOC_JUMP_CURRENT_KEY
+} from '../types.ts'
 import { FixedTabs, StateView } from '../ui.tsx'
 
 const RATES = ['0.75', '1', '1.25', '1.5', '2'] as const
@@ -9,10 +14,12 @@ const RATES = ['0.75', '1', '1.25', '1.5', '2'] as const
 export function TocPanel({
   chapters,
   index,
+  kind,
   onJump
 }: {
   chapters: Chapter[]
   index: number
+  kind: MediaKind
   onJump: (index: number) => void
 }) {
   const { t } = useLocale()
@@ -48,8 +55,8 @@ export function TocPanel({
           onChange={setOrder}
         />
         <Input
-          aria-label={t('novelTocSearch')}
-          placeholder={t('novelTocSearch')}
+          aria-label={t(CATALOG_FILTER_PLACEHOLDER_KEY[kind])}
+          placeholder={t(CATALOG_FILTER_PLACEHOLDER_KEY[kind])}
           value={query}
           onChange={event => setQuery(event.target.value)}
         />
@@ -62,11 +69,11 @@ export function TocPanel({
             setFocusToken(token => token + 1)
           }}
         >
-          {t('novelJumpCurrent')}
+          {t(TOC_JUMP_CURRENT_KEY[kind])}
         </Button>
       </div>
       {rows.length === 0 ? (
-        <StateView tone="empty" label={t('novelTocEmpty')} />
+        <StateView tone="empty" label={t(CATALOG_FILTER_EMPTY_KEY[kind])} />
       ) : (
         <ol className="tdm-or-toc">
           {rows.map(({ chapter, chapterIndex }) => {

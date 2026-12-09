@@ -42,7 +42,7 @@ export function apply(ctx: HostContext, config: MediaConfig) {
   ctx.inject(['tools'], scoped => {
     try {
       registerMediaAgentTools(scoped as Parameters<typeof registerMediaAgentTools>[0], config.root)
-      ctx.logger?.info?.('taichi-dsh-media: registered tool taichi_media_import_sources')
+      ctx.logger?.info?.('taichi-dsh-media: registered tools taichi_media_list_sources, taichi_media_get_source, taichi_media_import_sources')
     } catch (error) {
       ctx.logger?.warn?.(
         'taichi-dsh-media: tool registration failed: %s',
@@ -406,5 +406,7 @@ export {
 export {
   buildMediaImportToolResult,
   registerMediaAgentTools,
-  runMediaImportTool
+  runMediaGetSourceTool,
+  runMediaImportTool,
+  runMediaListSourcesTool
 } from '../src/server/agent-tools.ts'

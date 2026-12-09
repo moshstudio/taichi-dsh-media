@@ -1,6 +1,6 @@
 # 多阅（taichi-dsh-media）
 
-太极 DSH 桌面端工作台。用 `@any-reader/core` 导入并解析亦搜规则：漫画（含图集和壁纸）、小说、影视、音频。
+太极 DSH 桌面端插件。用 `@any-reader/core` 导入并解析亦搜规则：漫画（含图集和壁纸）、小说、影视、音频。激活后出现在活动栏。
 
 `@any-reader/core` 与 `@any-reader/rule-utils` 是 GPL-3。本仓库的代码按 MIT 提供；安装后的运行时依赖仍按其自身许可证使用。
 
@@ -20,4 +20,4 @@ pnpm build
 pnpm pack
 ```
 
-产物为 `taichi-dsh-media-0.1.0.tgz`。在本机 Desktop 会话内可用 `install_local_workbench` 安装；否则在工作台市场用「上传安装包安装」。
+产物为 `taichi-dsh-media-0.1.0.tgz`。用 `dsh plugin add` 安装，或在插件市场用「上传安装包安装」。

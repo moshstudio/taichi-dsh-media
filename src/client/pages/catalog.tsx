@@ -5,7 +5,17 @@ import { dedupeChapters } from '../chapters.ts'
 import { useLocale } from '../locale-context.tsx'
 import { readCatalogSnapshot, writeCatalogSnapshot } from '../session-cache.ts'
 import type { Chapter, MediaKind, PrimaryView, Shell, Work } from '../types.ts'
-import { KIND_KEY } from '../types.ts'
+import {
+  CATALOG_EMPTY_KEY,
+  CATALOG_FILTER_EMPTY_KEY,
+  CATALOG_FILTER_KEY,
+  CATALOG_FILTER_PLACEHOLDER_KEY,
+  CATALOG_LOADED_COUNT_KEY,
+  CATALOG_LOADED_MORE_KEY,
+  CATALOG_RESUME_LATER_KEY,
+  CATALOG_RESUME_MARKER_KEY,
+  KIND_KEY
+} from '../types.ts'
 import { Cover, FadeIn, Fault, FavoriteButton, FixedTabs, ResumeMark, SkeletonList, Spinner, StateView } from '../ui.tsx'
 
 const CONTINUE_KEY: Record<MediaKind, string> = {
@@ -266,7 +276,10 @@ export function CatalogPage({
   const actionLabel = progressChapter ? t(CONTINUE_KEY[work.kind]) : t(START_KEY[work.kind])
   const latestChapter = chapters && chapters.length > 0 ? chapters[chapters.length - 1] : undefined
   const loadedLabel = chapters
-    ? t(hasMore ? 'catalogLoadedMore' : 'catalogLoadedCount', { count: chapters.length })
+    ? t(
+      hasMore ? CATALOG_LOADED_MORE_KEY[work.kind] : CATALOG_LOADED_COUNT_KEY[work.kind],
+      { count: chapters.length }
+    )
     : ''
   const actions = (
     <div className="tdm-catalog-actions">
@@ -376,7 +389,7 @@ export function CatalogPage({
       {chapters === null ? (
         <SkeletonList rows={6} />
       ) : chapters.length === 0 ? (
-        <StateView tone="empty" label={t('catalogEmpty')} />
+        <StateView tone="empty" label={t(CATALOG_EMPTY_KEY[work.kind])} />
       ) : (
         <FadeIn>
           <div className="tdm-catalog-toc">
@@ -398,8 +411,8 @@ export function CatalogPage({
               />
               <Input
                 className="tdm-grow"
-                aria-label={t('catalogFilter')}
-                placeholder={t('catalogFilterPlaceholder')}
+                aria-label={t(CATALOG_FILTER_KEY[work.kind])}
+                placeholder={t(CATALOG_FILTER_PLACEHOLDER_KEY[work.kind])}
                 value={query}
                 onChange={event => setQuery(event.target.value)}
               />
@@ -417,7 +430,7 @@ export function CatalogPage({
               </Button>
             </div>
             {listed.length === 0 ? (
-              <StateView tone="empty" label={t('catalogFilterEmpty')} />
+              <StateView tone="empty" label={t(CATALOG_FILTER_EMPTY_KEY[work.kind])} />
             ) : (
               <ol className="tdm-chapter-list tdm-chapter-list--grid">
                 {listed.map(({ chapter, index }) => {
@@ -444,7 +457,7 @@ export function CatalogPage({
                           </span>
                           {chapter.time ? <span className="tdm-chapter__time">{chapter.time}</span> : null}
                         </span>
-                        {current ? <ResumeMark label={t('catalogResumeMarker')} /> : null}
+                        {current ? <ResumeMark label={t(CATALOG_RESUME_MARKER_KEY[work.kind])} /> : null}
                       </button>
                     </li>
                   )
@@ -456,7 +469,7 @@ export function CatalogPage({
       )}
 
       {resume && work.progressUrl && chapters && progressIndex < 0 ? (
-        <StateView tone="loading" label={t('catalogResumeLater')} layout="inline" />
+        <StateView tone="loading" label={t(CATALOG_RESUME_LATER_KEY[work.kind])} layout="inline" />
       ) : null}
 
       {hasMore ? (

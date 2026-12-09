@@ -72,7 +72,7 @@ export async function updateLibrary(root: string, action: unknown, payload: unkn
     }
     library.history = upsert(library.history, entry).slice(0, HISTORY_LIMIT)
   } else {
-    throw new ImportError('无法更新书架。')
+    throw new ImportError('无法更新收藏。')
   }
   await writeFile(join(root, FILE), `${JSON.stringify(library, null, 2)}\n`, 'utf8')
   return library
@@ -114,7 +114,7 @@ function normalizeEntry(payload: unknown): ShelfEntry {
 }
 
 function asRecord(payload: unknown): Record<string, unknown> {
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new ImportError('书架数据不正确。')
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new ImportError('收藏数据不正确。')
   return payload as Record<string, unknown>
 }
 

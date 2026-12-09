@@ -1,3 +1,8 @@
+declare module 'react-dom' {
+  import type { ReactNode } from 'react'
+  export function createPortal(children: ReactNode, container: Element): ReactNode
+}
+
 declare module '@deepseek-ai/dsh-client-ui-primitives' {
   import type { CSSProperties, InputHTMLAttributes, ReactNode, Ref } from 'react'
 

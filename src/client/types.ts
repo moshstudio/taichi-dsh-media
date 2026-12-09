@@ -119,6 +119,77 @@ export const KIND_KEY: Record<MediaKind, string> = {
   audio: 'kindAudio'
 }
 
+/** Catalog / TOC copy that names chapters, episodes, or tracks by kind. */
+export const CATALOG_EMPTY_KEY: Record<MediaKind, string> = {
+  novel: 'catalogEmptyNovel',
+  manga: 'catalogEmptyManga',
+  video: 'catalogEmptyVideo',
+  audio: 'catalogEmptyAudio'
+}
+
+export const CATALOG_RESUME_LATER_KEY: Record<MediaKind, string> = {
+  novel: 'catalogResumeLaterNovel',
+  manga: 'catalogResumeLaterManga',
+  video: 'catalogResumeLaterVideo',
+  audio: 'catalogResumeLaterAudio'
+}
+
+export const CATALOG_FILTER_KEY: Record<MediaKind, string> = {
+  novel: 'catalogFilterNovel',
+  manga: 'catalogFilterManga',
+  video: 'catalogFilterVideo',
+  audio: 'catalogFilterAudio'
+}
+
+export const CATALOG_FILTER_PLACEHOLDER_KEY: Record<MediaKind, string> = {
+  novel: 'catalogFilterPlaceholderNovel',
+  manga: 'catalogFilterPlaceholderManga',
+  video: 'catalogFilterPlaceholderVideo',
+  audio: 'catalogFilterPlaceholderAudio'
+}
+
+export const CATALOG_FILTER_EMPTY_KEY: Record<MediaKind, string> = {
+  novel: 'catalogFilterEmptyNovel',
+  manga: 'catalogFilterEmptyManga',
+  video: 'catalogFilterEmptyVideo',
+  audio: 'catalogFilterEmptyAudio'
+}
+
+export const CATALOG_LOADED_COUNT_KEY: Record<MediaKind, string> = {
+  novel: 'catalogLoadedCountNovel',
+  manga: 'catalogLoadedCountManga',
+  video: 'catalogLoadedCountVideo',
+  audio: 'catalogLoadedCountAudio'
+}
+
+export const CATALOG_LOADED_MORE_KEY: Record<MediaKind, string> = {
+  novel: 'catalogLoadedMoreNovel',
+  manga: 'catalogLoadedMoreManga',
+  video: 'catalogLoadedMoreVideo',
+  audio: 'catalogLoadedMoreAudio'
+}
+
+export const CATALOG_RESUME_MARKER_KEY: Record<MediaKind, string> = {
+  novel: 'catalogResumeMarkerNovel',
+  manga: 'catalogResumeMarkerManga',
+  video: 'catalogResumeMarkerVideo',
+  audio: 'catalogResumeMarkerAudio'
+}
+
+export const TOC_JUMP_CURRENT_KEY: Record<MediaKind, string> = {
+  novel: 'tocJumpCurrentNovel',
+  manga: 'tocJumpCurrentManga',
+  video: 'tocJumpCurrentVideo',
+  audio: 'tocJumpCurrentAudio'
+}
+
+export const LIBRARY_PROGRESS_KEY: Record<MediaKind, string> = {
+  novel: 'libraryProgressNovel',
+  manga: 'libraryProgressManga',
+  video: 'libraryProgressVideo',
+  audio: 'libraryProgressAudio'
+}
+
 export const TITLE_KEY: Record<ViewState['page'], string> = {
   library: 'titleLibrary',
   search: 'titleSearch',

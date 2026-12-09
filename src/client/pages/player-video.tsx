@@ -226,6 +226,7 @@ export function MediaPlayer({
         title={chapterTitle}
         chapters={chapters}
         index={index}
+        kind="video"
         prevLabel={prevLabel}
         nextLabel={nextLabel}
         tocLabel={t('catalogToc')}

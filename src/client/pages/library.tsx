@@ -9,7 +9,7 @@ import { api } from '../api.ts'
 import { dedupeChapters } from '../chapters.ts'
 import { useLocale } from '../locale-context.tsx'
 import type { Chapter, PrimaryView, ShelfEntry, Shell, Work } from '../types.ts'
-import { KIND_KEY } from '../types.ts'
+import { CATALOG_EMPTY_KEY, KIND_KEY, LIBRARY_PROGRESS_KEY } from '../types.ts'
 import { Cover, EmptyState, FadeIn, Fault, FixedTabs, IconButton, SkeletonList, Spinner } from '../ui.tsx'
 
 const MAX_CHAPTER_PAGES = 50
@@ -54,7 +54,7 @@ export function LibraryPage({ shell, from }: { shell: Shell, from: PrimaryView }
     try {
       const opened = await loadReaderChapters(entry)
       if (opened.chapters.length === 0) {
-        throw new Error(t('novelEmpty'))
+        throw new Error(t(CATALOG_EMPTY_KEY[entry.kind]))
       }
       shell.openChapter(
         {
@@ -173,7 +173,7 @@ export function LibraryPage({ shell, from }: { shell: Shell, from: PrimaryView }
                           <span className="tdm-row__title">{entry.name}</span>
                           <span className="tdm-row__meta">
                             {t(KIND_KEY[entry.kind])} · {entry.sourceName || t('libraryUnknownSource')}
-                            {entry.progressName ? ` · ${t('libraryProgress', { name: entry.progressName })}` : ''}
+                            {entry.progressName ? ` · ${t(LIBRARY_PROGRESS_KEY[entry.kind], { name: entry.progressName })}` : ''}
                           </span>
                           <span className="tdm-dimmed">{formatWhen(entry.openedAt, t)}</span>
                         </span>

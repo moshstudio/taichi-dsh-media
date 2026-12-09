@@ -1,5 +1,14 @@
 import { testSources, type SourceTestResult } from './catalog.ts'
-import { importSources, isMediaKind, type ImportOutcome, type MediaKind } from './sources.ts'
+import {
+  ImportError,
+  importSources,
+  isMediaKind,
+  listSources,
+  readStoredRule,
+  type ImportOutcome,
+  type MediaKind,
+  type SourceSummary
+} from './sources.ts'
 
 export type MediaImportPublic = Omit<ImportOutcome, 'ready'>
 
@@ -10,30 +19,110 @@ export interface MediaImportToolResult {
   summary: string
 }
 
+export interface MediaListSourcesToolResult {
+  sources: SourceSummary[]
+  total: number
+  summary: string
+}
+
+export interface MediaGetSourceToolResult {
+  ok: boolean
+  summary?: SourceSummary
+  rule?: Record<string, unknown>
+  message: string
+}
+
 type ToolsHost = {
   tools: {
     register: (tool: unknown, options?: unknown) => () => void
   }
 }
 
+const textOutput = {
+  schema: { type: 'string' },
+  render: (_args: unknown, value: string) => [{ type: 'text', text: value }]
+}
+
 /**
- * Register the import+auto-test tool.
+ * Register list, get, and import tools.
  *
- * Builds a registry-ready ToolDefinition in-process. Do not `import('@deepseek-ai/dsh-tools')`
+ * Builds registry-ready ToolDefinitions in-process. Do not `import('@deepseek-ai/dsh-tools')`
  * here: linked Profile installs resolve modules from this package's physical directory, where
  * host peer packages are not visible, so that import fails and registration is silently skipped.
  */
 export function registerMediaAgentTools(ctx: ToolsHost, root: string): () => void {
-  return ctx.tools.register({
+  const disposeList = ctx.tools.register({
+    name: 'taichi_media_list_sources',
+    description:
+      '列出多阅里已有的书籍、漫画、影视、音频源摘要（不含完整规则）。修已有源时先用它按名称或 host 找到 id，再调用 taichi_media_get_source。',
+    parameters: {
+      type: 'object',
+      properties: {
+        kind: {
+          type: 'string',
+          enum: ['manga', 'novel', 'video', 'audio'],
+          description: '只看这一类：manga 漫画，novel 书籍，video 影视，audio 音频。省略则四类都返回。'
+        },
+        query: {
+          type: 'string',
+          description: '按源名称或 host 过滤，大小写不敏感。省略则返回全部摘要。'
+        }
+      },
+      additionalProperties: false
+    },
+    output: textOutput,
+    timeoutMs: 30_000,
+    isConcurrencySafe: () => true,
+    presentCall: (args: Record<string, unknown>) => ({
+      card: 'generic',
+      kind: 'execute',
+      title: '列出多阅源',
+      rawInput: args
+    }),
+    async execute(args: { kind?: string, query?: string }) {
+      const result = await runMediaListSourcesTool(root, args)
+      return JSON.stringify(result, null, 2)
+    }
+  })
+  const disposeGet = ctx.tools.register({
+    name: 'taichi_media_get_source',
+    description:
+      '按 id 读取多阅里已存源的完整亦搜规则。用于检查或修改；改完后保留 rule.id，再用 taichi_media_import_sources 写回同一条。不知道 id 时先调用 taichi_media_list_sources。',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          description: '源编号。来自 taichi_media_list_sources 的 sources[].id，或上次导入的 import.saved[].id。'
+        }
+      },
+      required: ['id'],
+      additionalProperties: false
+    },
+    output: textOutput,
+    timeoutMs: 30_000,
+    isConcurrencySafe: () => true,
+    presentCall: (args: Record<string, unknown>) => ({
+      card: 'generic',
+      kind: 'execute',
+      title: '读取多阅源',
+      rawInput: args
+    }),
+    async execute(args: { id?: string }) {
+      const result = await runMediaGetSourceTool(root, args)
+      return JSON.stringify(result, null, 2)
+    }
+  })
+  const disposeImport = ctx.tools.register({
     name: 'taichi_media_import_sources',
     description:
-      '把书籍、漫画、影视或音频的亦搜规则写入多阅，保存后自动测源并返回明细。text 是规则 JSON、数组、eso:// 或规则文件地址；网站首页要先写成规则再传入。规则须写全三层：搜索或发现的结果是作品详情地址，chapterList 列出该作品的章节，contentItems 取出正文、图片地址、播放地址或音频地址。测源 ok 只说明列表有标题，不代表详情可用。',
+      '把书籍、漫画、影视或音频的亦搜规则写入多阅，保存后自动测源并返回明细。text 是规则 JSON、数组、eso:// 或规则文件地址；网站首页要先写成规则再传入。规则须写全三层：搜索或发现的结果是作品详情地址，chapterList 列出该作品的章节，contentItems 取出正文、图片地址、播放地址或音频地址。测源 ok 只说明列表有标题，不代表详情可用。修复已有源时，text 里必须保留 taichi_media_get_source 返回的原 id。',
     parameters: {
       type: 'object',
       properties: {
         text: {
           type: 'string',
-          description: '亦搜规则：JSON、JSON 数组、eso://，或规则文件的下载地址。网站首页要先写成规则 JSON。'
+          description: '亦搜规则：JSON、JSON 数组、eso://，或规则文件的下载地址。网站首页要先写成规则 JSON。更新已有源时 JSON 里保留原 id。'
         },
         kind: {
           type: 'string',
@@ -52,10 +141,7 @@ export function registerMediaAgentTools(ctx: ToolsHost, root: string): () => voi
       required: ['text'],
       additionalProperties: false
     },
-    output: {
-      schema: { type: 'string' },
-      render: (_args: unknown, value: string) => [{ type: 'text', text: value }]
-    },
+    output: textOutput,
     timeoutMs: 120_000,
     isConcurrencySafe: () => false,
     presentCall: (args: Record<string, unknown>) => ({
@@ -74,6 +160,62 @@ export function registerMediaAgentTools(ctx: ToolsHost, root: string): () => voi
       return JSON.stringify(result, null, 2)
     }
   })
+  return () => {
+    disposeList()
+    disposeGet()
+    disposeImport()
+  }
+}
+
+/** List stored source summaries, optionally filtered by kind and name/host. */
+export async function runMediaListSourcesTool(root: string, args: {
+  kind?: string
+  query?: string
+}): Promise<MediaListSourcesToolResult> {
+  const kind = normalizeKind(args.kind)
+  const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : ''
+  const sources = (await listSources(root)).filter(source => {
+    if (kind && source.kind !== kind) return false
+    if (!query) return true
+    return source.name.toLowerCase().includes(query) || source.host.toLowerCase().includes(query)
+  })
+  return {
+    sources,
+    total: sources.length,
+    summary: summarizeList(sources.length, kind, query)
+  }
+}
+
+/** Read one stored rule. Missing or illegal ids become a model-visible message, not a throw. */
+export async function runMediaGetSourceTool(root: string, args: {
+  id?: string
+}): Promise<MediaGetSourceToolResult> {
+  const id = typeof args.id === 'string' ? args.id.trim() : ''
+  if (!id) {
+    return {
+      ok: false,
+      message: '缺少 id。请先调用 taichi_media_list_sources 定位源。'
+    }
+  }
+  try {
+    const stored = await readStoredRule(root, id)
+    return {
+      ok: true,
+      summary: stored.summary,
+      rule: stored.rule,
+      message: `已读取源 ${stored.summary.id}。修改后保留 rule.id，再用 taichi_media_import_sources 写回。`
+    }
+  } catch (error) {
+    const message = error instanceof ImportError && error.message
+      ? error.message
+      : error instanceof Error && error.message
+        ? error.message
+        : '无法读取这条规则。'
+    return {
+      ok: false,
+      message: `${message} 请先调用 taichi_media_list_sources 确认 id。`
+    }
+  }
 }
 
 /** Shared import → optional auto-test path used by the tool and unit checks. */
@@ -134,6 +276,18 @@ export function buildMediaImportToolResult(
     tests: [],
     summary: `已导入 ${outcome.saved.length} 个源，但自动测源失败：${testError || '未知错误'}。请根据 import.saved 检查规则后重试导入。`
   }
+}
+
+function summarizeList(total: number, kind: MediaKind | null, query: string) {
+  const filters = [
+    kind ? `kind=${kind}` : '',
+    query ? `query=${query}` : ''
+  ].filter(Boolean)
+  const head = filters.length > 0
+    ? `共 ${total} 个源（${filters.join(' ')}）。`
+    : `共 ${total} 个源。`
+  if (total === 0) return `${head}没有匹配的源。`
+  return `${head}用 id 调用 taichi_media_get_source 读取完整规则。`
 }
 
 function normalizeKind(value: unknown): MediaKind | null {
