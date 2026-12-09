@@ -42,8 +42,12 @@
     "react": "^18.2.0"
   },
   "peerDependenciesMeta": {
-    "@deepseek-ai/dsh-skill": { "optional": true },
-    "@deepseek-ai/dsh-tools": { "optional": true }
+    "@deepseek-ai/dsh-skill": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-tools": {
+      "optional": true
+    }
   },
   "scripts": {
     "build": "node scripts/build.mjs",
@@ -61,6 +65,8 @@
   },
   "dependencies": {
     "@any-reader/core": "1.11.12",
-    "@any-reader/rule-utils": "1.11.12"
+    "@any-reader/rule-utils": "1.11.12",
+    "react-activation": "^0.13.4",
+    "react-router-dom": "^6.30.6"
   }
 }

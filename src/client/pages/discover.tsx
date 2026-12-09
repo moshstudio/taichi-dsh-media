@@ -1,4 +1,5 @@
 import React from 'react'
+import { useActivate } from 'react-activation'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import { api } from '../api.ts'
 import { useLocale } from '../locale-context.tsx'
@@ -20,7 +21,7 @@ interface DiscoverGroup {
   pairs: Array<{ name: string, value: string }>
 }
 
-export function DiscoverPage({ kind, shell, from, active = true }: { kind: MediaKind, shell: Shell, from: PrimaryView, active?: boolean }) {
+export function DiscoverPage({ kind, shell, from }: { kind: MediaKind, shell: Shell, from: PrimaryView }) {
   const { t } = useLocale()
   const [sources, setSources] = React.useState<SourceItem[] | null>(null)
   const [sourceId, setSourceId] = React.useState('')
@@ -34,8 +35,7 @@ export function DiscoverPage({ kind, shell, from, active = true }: { kind: Media
   const shellRef = React.useRef(shell)
   shellRef.current = shell
 
-  React.useEffect(() => {
-    if (!active) return
+  const reloadSources = React.useCallback(() => {
     let cancelled = false
     api<{ sources: SourceItem[] }>('/sources')
       .then(body => {
@@ -56,15 +56,18 @@ export function DiscoverPage({ kind, shell, from, active = true }: { kind: Media
         }
       })
     return () => { cancelled = true }
-  }, [kind, active])
+  }, [kind])
+
+  React.useEffect(() => reloadSources(), [reloadSources])
+  useActivate(() => { reloadSources() })
 
   React.useEffect(() => {
-    if (!active || !sources) return
+    if (!sources) return
     const pending = shell.pendingDiscoverId
     if (!pending) return
     if (sources.some(source => source.id === pending)) setSourceId(pending)
     shell.clearPendingDiscover()
-  }, [active, sources, shell])
+  }, [sources, shell])
 
   React.useEffect(() => {
     if (!sourceId) {
@@ -226,6 +229,8 @@ export function DiscoverPage({ kind, shell, from, active = true }: { kind: Media
         >
           {t('discoverNextPage')}
         </Button>
+      ) : items && items.length > 0 && !busy ? (
+        <p className="tdm-muted tdm-list-end">{t('listNoMore')}</p>
       ) : null}
     </section>
   )

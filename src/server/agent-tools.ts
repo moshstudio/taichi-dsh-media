@@ -27,7 +27,7 @@ export function registerMediaAgentTools(ctx: ToolsHost, root: string): () => voi
   return ctx.tools.register({
     name: 'taichi_media_import_sources',
     description:
-      '把书籍、漫画、影视或音频的亦搜规则写入多阅，保存后自动测源并返回明细。text 是规则 JSON、数组、eso:// 或规则文件地址；网站首页要先写成规则再传入。',
+      '把书籍、漫画、影视或音频的亦搜规则写入多阅，保存后自动测源并返回明细。text 是规则 JSON、数组、eso:// 或规则文件地址；网站首页要先写成规则再传入。规则须写全三层：搜索或发现的结果是作品详情地址，chapterList 列出该作品的章节，contentItems 取出正文、图片地址、播放地址或音频地址。测源 ok 只说明列表有标题，不代表详情可用。',
     parameters: {
       type: 'object',
       properties: {

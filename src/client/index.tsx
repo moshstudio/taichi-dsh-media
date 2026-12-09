@@ -1,24 +1,40 @@
 import React from 'react'
 import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { AliveScope, useAliveController } from 'react-activation'
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
 import { api } from './api.ts'
 import { LocaleProvider, useLocale } from './locale-context.tsx'
 import { en } from './locale/en.ts'
 import { zh } from './locale/zh.ts'
-import { AudioPlayer } from './pages/player-audio.tsx'
-import { CatalogPage } from './pages/catalog.tsx'
-import { DiscoverPage } from './pages/discover.tsx'
-import { LibraryPage } from './pages/library.tsx'
-import { NovelReader } from './pages/reader-novel.tsx'
-import { MangaReader } from './pages/reader-manga.tsx'
-import { RulesPage } from './pages/rules.tsx'
-import { SearchPage } from './pages/search.tsx'
-import { SettingsPage } from './pages/settings.tsx'
-import { VideoPlayer } from './pages/player-video.tsx'
 import { ensureStyles } from './styles.ts'
-import type { Chapter, MediaSettings, PrimaryView, Shell, ViewState, Work } from './types.ts'
+import { dedupeChapters } from './chapters.ts'
+import { useFillChapters } from './reader/use-fill-chapters.ts'
+import {
+  AppRoutes,
+  catalogCacheId,
+  isCatalogState,
+  isReadState,
+  primaryPath,
+  readerCacheId,
+  sameWork,
+  type CatalogRouteState,
+  type ReadRouteState
+} from './routes.tsx'
+import type { ChapterOpenOpts, MediaKind, MediaSettings, PlaybackSession, PrimaryView, Shell, Work } from './types.ts'
 import { TITLE_KEY } from './types.ts'
 import { IconButton } from './ui.tsx'
+import { MusicBar } from './pages/music-bar.tsx'
+
+const KIND_PAGES: MediaKind[] = ['novel', 'manga', 'video', 'audio']
+
+function isKindPage(page: PrimaryView): page is MediaKind {
+  return (KIND_PAGES as string[]).includes(page)
+}
+
+type Park =
+  | { pathname: '/catalog', state: CatalogRouteState }
+  | { pathname: '/read', state: ReadRouteState }
 
 const DEFAULT_SETTINGS: MediaSettings = {
   concurrency: 4,
@@ -36,11 +52,12 @@ const NS = 'taichi-dsh-media'
 const REQUIRED_PRIMITIVES = [
   'Button',
   'Input',
+  'Menu',
   'Modal',
   'Switch',
   'Toast',
   'SegmentedTabs',
-  'IconLikeOutlineRegular',
+  'SegmentedControl',
   'IconSearchOutlineRegular',
   'IconListPenOutlineRegular',
   'IconBrowseOutlineRegular',
@@ -65,15 +82,9 @@ type NavItem = {
   Icon: (props: { size?: number }) => React.JSX.Element
 }
 
-type CatalogKeep = {
-  work: Work
-  from: PrimaryView
-  resume: boolean
-}
-
 function navItems(): NavItem[] {
   return [
-    { id: 'library', labelKey: 'navLibrary', Icon: primitives.IconLikeOutlineRegular },
+    { id: 'library', labelKey: 'navLibrary', Icon: primitives.IconArchiveOutlineRegular },
     { id: 'search', labelKey: 'navSearch', Icon: primitives.IconSearchOutlineRegular },
     { id: 'novel', labelKey: 'navNovel', Icon: primitives.IconListPenOutlineRegular },
     { id: 'manga', labelKey: 'navManga', Icon: primitives.IconBrowseOutlineRegular },
@@ -134,13 +145,6 @@ type Translate = (key: string, vars?: Record<string, string | number>) => string
 
 function missingPrimitives(mod: Record<string, unknown>): string[] {
   return REQUIRED_PRIMITIVES.filter(name => mod[name] === undefined)
-}
-
-function rememberPrimary(visited: Set<PrimaryView>, page: PrimaryView): Set<PrimaryView> {
-  if (visited.has(page)) return visited
-  const next = new Set(visited)
-  next.add(page)
-  return next
 }
 
 function useWorkbenchSession(service?: WorkbenchService, entry?: WorkbenchEntry) {
@@ -271,19 +275,73 @@ function ConversationStart({
   )
 }
 
+function dropIdsLater(dropById: (id: string) => Promise<boolean>, ids: string[]) {
+  if (ids.length === 0) return
+  window.setTimeout(() => {
+    ids.forEach(id => { void dropById(id) })
+  }, 0)
+}
+
+function workCacheIds(work: Work): string[] {
+  return [catalogCacheId(work), readerCacheId(work)]
+}
+
+function sessionKind(pathname: string, state: unknown): MediaKind | null {
+  if (pathname === '/catalog' && isCatalogState(state)) return state.work.kind
+  if (pathname === '/read' && isReadState(state)) return state.work.kind
+  return null
+}
+
+function primaryFromPath(pathname: string): PrimaryView | null {
+  const page = pathname.replace(/^\//, '') as PrimaryView
+  return PRIMARY_PAGES.includes(page) ? page : null
+}
+
 function BusinessPanel({ conversation, service, entry }: PanelProps) {
   const { t } = useLocale()
-  const [view, setView] = React.useState<ViewState>({ page: 'library' })
-  const [visited, setVisited] = React.useState<Set<PrimaryView>>(() => new Set(['library']))
-  const [catalogKeep, setCatalogKeep] = React.useState<CatalogKeep | null>(null)
+  const navigate = useNavigate()
+  const location = useLocation()
+  const { dropById } = useAliveController()
   const [settings, setSettings] = React.useState<MediaSettings>(DEFAULT_SETTINGS)
   const [dataDir, setDataDir] = React.useState('')
   const [showAi, setShowAi] = React.useState(false)
   const [pendingDiscoverId, setPendingDiscoverId] = React.useState<string | null>(null)
-  const [novelChromeOpen, setNovelChromeOpen] = React.useState(false)
-  const viewRef = React.useRef(view)
-  viewRef.current = view
+  const [nowPlaying, setNowPlaying] = React.useState<PlaybackSession | null>(null)
+  const locationRef = React.useRef(location)
+  locationRef.current = location
+  const navigateRef = React.useRef(navigate)
+  navigateRef.current = navigate
+  const dropRef = React.useRef(dropById)
+  dropRef.current = dropById
+  const parksRef = React.useRef<Partial<Record<MediaKind, Park>>>({})
+  const nowPlayingRef = React.useRef<PlaybackSession | null>(null)
+  nowPlayingRef.current = nowPlaying
+  const fillRef = React.useRef<(recipe: (current: ReadRouteState) => ReadRouteState) => void>(() => {})
+  const fillAudioRef = React.useRef<(recipe: (current: PlaybackSession) => PlaybackSession) => void>(() => {})
   const session = useWorkbenchSession(service, entry)
+  const readState = location.pathname === '/read' && isReadState(location.state) ? location.state : null
+  const catalogState = location.pathname === '/catalog' && isCatalogState(location.state) ? location.state : null
+
+  fillRef.current = recipe => {
+    const current = locationRef.current
+    if (current.pathname !== '/read' || !isReadState(current.state)) return
+    const next = recipe(current.state)
+    if (next === current.state) return
+    parksRef.current[next.work.kind] = { pathname: '/read', state: next }
+    navigateRef.current('/read', { replace: true, state: next })
+  }
+
+  fillAudioRef.current = recipe => {
+    const current = nowPlayingRef.current
+    if (!current) return
+    const next = recipe(current)
+    if (next === current) return
+    nowPlayingRef.current = next
+    setNowPlaying(next)
+  }
+
+  useFillChapters(readState, fillRef)
+  useFillChapters(nowPlaying, fillAudioRef)
 
   React.useEffect(() => {
     let cancelled = false
@@ -296,10 +354,6 @@ function BusinessPanel({ conversation, service, entry }: PanelProps) {
       .catch(() => {})
     return () => { cancelled = true }
   }, [])
-
-  React.useEffect(() => {
-    if (view.page !== 'read-novel') setNovelChromeOpen(false)
-  }, [view.page])
 
   const shell = React.useMemo<Shell>(() => ({
     settings,
@@ -314,96 +368,191 @@ function BusinessPanel({ conversation, service, entry }: PanelProps) {
       if (body.dataDir) setDataDir(body.dataDir)
     },
     openWork(work, from, resume = false) {
-      setVisited(current => rememberPrimary(current, from))
-      setCatalogKeep({ work, from, resume })
-      setView({ page: 'catalog', work, from, resume })
+      const previous = parksRef.current[work.kind]
+      const state: CatalogRouteState = { work, from, resume }
+      parksRef.current[work.kind] = { pathname: '/catalog', state }
+      navigateRef.current('/catalog', { state })
+      if (previous && !sameWork(previous.state.work, work)) {
+        dropIdsLater(dropRef.current, workCacheIds(previous.state.work))
+      }
     },
-    openChapter(work, chapters, index, from) {
-      const page = work.kind === 'manga'
-        ? 'read-manga'
-        : work.kind === 'video'
-          ? 'play-video'
-          : work.kind === 'audio'
-            ? 'play-audio'
-            : 'read-novel'
-      setCatalogKeep({ work, from, resume: false })
-      setView({ page, work, chapters, index, from })
-    },
-    back() {
-      const current = viewRef.current
-      if (current.page === 'catalog') {
-        setCatalogKeep(null)
-        setView({ page: current.from })
+    nowPlaying,
+    openChapter(work, chapters, index, from, opts?: ChapterOpenOpts) {
+      if (work.kind === 'audio') {
+        const previous = parksRef.current.audio
+        const current = nowPlayingRef.current
+        const base = current && sameWork(current.work, work) ? current : null
+        const chapterPage = opts?.chapterPage ?? (base ? base.chapterPage : 1)
+        const hasMore = opts?.hasMore ?? (base ? base.hasMore : false)
+        const nextChapters = base
+          ? (base.chapters.length >= chapters.length ? base.chapters : dedupeChapters([...base.chapters, ...chapters]))
+          : chapters
+        const targetUrl = chapters[index]?.url
+        const found = targetUrl ? nextChapters.findIndex(chapter => chapter.url === targetUrl) : -1
+        const nextIndex = found >= 0 ? found : Math.min(index, Math.max(0, nextChapters.length - 1))
+        const chapter = nextChapters[nextIndex]
+        const state: PlaybackSession = {
+          work: chapter ? { ...work, progressUrl: chapter.url, progressName: chapter.name } : work,
+          chapters: nextChapters,
+          index: nextIndex,
+          from,
+          chapterPage,
+          hasMore
+        }
+        nowPlayingRef.current = state
+        setNowPlaying(state)
+        parksRef.current.audio = {
+          pathname: '/catalog',
+          state: { work: state.work, from, resume: false }
+        }
+        if (previous && !sameWork(previous.state.work, work)) {
+          dropIdsLater(dropRef.current, workCacheIds(previous.state.work))
+        }
         return
       }
-      if (current.page === 'read-novel' || current.page === 'read-manga' || current.page === 'play-video' || current.page === 'play-audio') {
-        setCatalogKeep({ work: current.work, from: current.from, resume: false })
-        setView({ page: 'catalog', work: current.work, from: current.from, resume: false })
+      const previous = parksRef.current[work.kind]
+      const loc = locationRef.current
+      const live = loc.pathname === '/read' && isReadState(loc.state) && sameWork(loc.state.work, work) ? loc.state : null
+      const parked = previous?.pathname === '/read' && sameWork(previous.state.work, work) ? previous.state : null
+      const base = live || parked
+      const chapterPage = opts?.chapterPage ?? (base ? base.chapterPage : 1)
+      const hasMore = opts?.hasMore ?? (base ? base.hasMore : false)
+      const nextChapters = base
+        ? (base.chapters.length >= chapters.length ? base.chapters : dedupeChapters([...base.chapters, ...chapters]))
+        : chapters
+      const targetUrl = chapters[index]?.url
+      const found = targetUrl ? nextChapters.findIndex(chapter => chapter.url === targetUrl) : -1
+      const nextIndex = found >= 0 ? found : Math.min(index, Math.max(0, nextChapters.length - 1))
+      const state: ReadRouteState = { work, chapters: nextChapters, index: nextIndex, from, chapterPage, hasMore }
+      parksRef.current[work.kind] = { pathname: '/read', state }
+      navigateRef.current('/read', { state })
+      if (previous && !sameWork(previous.state.work, work)) {
+        dropIdsLater(dropRef.current, workCacheIds(previous.state.work))
+      }
+    },
+    clearNowPlaying() {
+      nowPlayingRef.current = null
+      setNowPlaying(null)
+    },
+    shiftNowPlaying(delta) {
+      const current = nowPlayingRef.current
+      if (!current) return
+      const nextIndex = current.index + delta
+      const chapter = current.chapters[nextIndex]
+      if (!chapter) return
+      const state: PlaybackSession = {
+        ...current,
+        index: nextIndex,
+        work: { ...current.work, progressUrl: chapter.url, progressName: chapter.name }
+      }
+      nowPlayingRef.current = state
+      setNowPlaying(state)
+      parksRef.current.audio = {
+        pathname: '/catalog',
+        state: { work: state.work, from: state.from, resume: false }
+      }
+    },
+    jumpNowPlaying(index) {
+      const current = nowPlayingRef.current
+      if (!current || index === current.index) return
+      const chapter = current.chapters[index]
+      if (!chapter) return
+      const state: PlaybackSession = {
+        ...current,
+        index,
+        work: { ...current.work, progressUrl: chapter.url, progressName: chapter.name }
+      }
+      nowPlayingRef.current = state
+      setNowPlaying(state)
+      parksRef.current.audio = {
+        pathname: '/catalog',
+        state: { work: state.work, from: state.from, resume: false }
+      }
+    },
+    back() {
+      const loc = locationRef.current
+      if (loc.pathname === '/catalog' && isCatalogState(loc.state)) {
+        const { work, from } = loc.state
+        delete parksRef.current[work.kind]
+        navigateRef.current(primaryPath(from))
+        dropIdsLater(dropRef.current, workCacheIds(work))
+        return
+      }
+      if (loc.pathname === '/read' && isReadState(loc.state)) {
+        const state: CatalogRouteState = { work: loc.state.work, from: loc.state.from, resume: false }
+        parksRef.current[state.work.kind] = { pathname: '/catalog', state }
+        navigateRef.current('/catalog', { state })
       }
     },
     go(page) {
-      setCatalogKeep(null)
-      setVisited(current => rememberPrimary(current, page))
-      setView({ page })
+      const loc = locationRef.current
+      const kind = sessionKind(loc.pathname, loc.state)
+      if (kind && page === kind) return
+      if (isKindPage(page)) {
+        const kept = parksRef.current[page]
+        if (kept) {
+          navigateRef.current(kept.pathname, { state: kept.state })
+          return
+        }
+      }
+      navigateRef.current(primaryPath(page))
     },
     openDiscover(kind, sourceId) {
+      const previous = parksRef.current[kind]
+      delete parksRef.current[kind]
       setPendingDiscoverId(sourceId)
-      setCatalogKeep(null)
-      setVisited(current => rememberPrimary(current, kind))
-      setView({ page: kind })
+      navigateRef.current(primaryPath(kind))
+      if (previous) dropIdsLater(dropRef.current, workCacheIds(previous.state.work))
     },
     clearPendingDiscover() {
       setPendingDiscoverId(null)
-    },
-    setNovelChromeOpen
-  }), [settings, dataDir, pendingDiscoverId])
+    }
+  }), [settings, dataDir, pendingDiscoverId, nowPlaying])
 
-  const primary = isPrimary(view) ? view.page : null
-  const railCurrent = primary ?? (
-    view.page === 'catalog' || isReader(view) ? view.from : null
-  )
-  const immerse = isReader(view)
-  const heading = view.page === 'catalog'
-    ? view.work.name
-    : immerse
-      ? view.chapters[view.index]?.name || view.work.name
-      : t(TITLE_KEY[view.page])
+  const primary = catalogState || readState ? null : primaryFromPath(location.pathname)
+  const railCurrent = primary ?? catalogState?.work.kind ?? readState?.work.kind ?? null
+  const immerse = Boolean(readState)
+  const heading = catalogState
+    ? catalogState.work.name
+    : readState
+      ? readState.chapters[readState.index]?.name || readState.work.name
+      : t(TITLE_KEY[primary || 'library'])
   const canShowAi = Boolean(conversation) || Boolean(service)
   const items = navItems()
-  const showCatalog = Boolean(catalogKeep) && (view.page === 'catalog' || immerse)
-  const catalogActive = view.page === 'catalog'
   const toolbarClass = [
     'tdm-toolbar',
     immerse ? 'tdm-toolbar--immerse' : '',
-    view.page === 'read-novel' || view.page === 'read-manga' || view.page === 'play-audio' || view.page === 'play-video'
-      ? 'tdm-toolbar--immerse-hide-title'
-      : ''
+    readState ? 'tdm-toolbar--immerse-hide-title' : ''
   ].filter(Boolean).join(' ')
-  const immerseSlot = 'tdm-page-slot tdm-page-slot--immerse'
   const rootClass = [
     'tdm-root',
-    view.page === 'read-novel' && !novelChromeOpen ? 'tdm-root--reader-chrome-off' : ''
+    immerse ? 'tdm-root--reader-chrome-off' : ''
   ].filter(Boolean).join(' ')
 
   return (
     <div className={rootClass}>
       <nav className="tdm-rail" aria-label={t('navAria')}>
         <div className="tdm-rail__brand">{t('brand')}</div>
-        {items.map(item => (
-          <button
-            key={item.id}
-            type="button"
-            className="tdm-rail__item"
-            aria-current={railCurrent === item.id ? 'page' : undefined}
-            aria-label={t(item.labelKey)}
-            onClick={() => shell.go(item.id)}
-          >
-            <item.Icon size={18} />
-            <span className="tdm-rail__item-label">{t(item.labelKey)}</span>
-          </button>
-        ))}
+        {items.map(item => {
+          const selected = railCurrent === item.id
+          return (
+            <Button
+              key={item.id}
+              type="button"
+              variant="ghost"
+              className="tdm-rail__item"
+              aria-label={t(item.labelKey)}
+              aria-pressed={selected}
+              aria-current={selected ? 'page' : undefined}
+              onClick={() => shell.go(item.id)}
+            >
+              <item.Icon size={18} />
+              <span className="tdm-rail__item-label">{t(item.labelKey)}</span>
+            </Button>
+          )
+        })}
       </nav>
-      <div className="tdm-shell">
+      <div className={nowPlaying ? 'tdm-shell tdm-shell--music' : 'tdm-shell'}>
         <header className={toolbarClass} data-dsh-workbench-toolbar="">
           {primary === null ? (
             <IconButton
@@ -429,82 +578,7 @@ function BusinessPanel({ conversation, service, entry }: PanelProps) {
         <div className="tdm-main">
           <div className="tdm-stage">
             <div className="tdm-body">
-              {visited.has('library') ? (
-                <div className="tdm-page-slot" hidden={primary !== 'library'}>
-                  <LibraryPage shell={shell} from="library" active={primary === 'library'} />
-                </div>
-              ) : null}
-              {visited.has('search') ? (
-                <div className="tdm-page-slot" hidden={primary !== 'search'}>
-                  <SearchPage shell={shell} from="search" />
-                </div>
-              ) : null}
-              {visited.has('novel') ? (
-                <div className="tdm-page-slot" hidden={primary !== 'novel'}>
-                  <DiscoverPage kind="novel" shell={shell} from="novel" active={primary === 'novel'} />
-                </div>
-              ) : null}
-              {visited.has('manga') ? (
-                <div className="tdm-page-slot" hidden={primary !== 'manga'}>
-                  <DiscoverPage kind="manga" shell={shell} from="manga" active={primary === 'manga'} />
-                </div>
-              ) : null}
-              {visited.has('video') ? (
-                <div className="tdm-page-slot" hidden={primary !== 'video'}>
-                  <DiscoverPage kind="video" shell={shell} from="video" active={primary === 'video'} />
-                </div>
-              ) : null}
-              {visited.has('audio') ? (
-                <div className="tdm-page-slot" hidden={primary !== 'audio'}>
-                  <DiscoverPage kind="audio" shell={shell} from="audio" active={primary === 'audio'} />
-                </div>
-              ) : null}
-              {visited.has('rules') ? (
-                <div className="tdm-page-slot" hidden={primary !== 'rules'}>
-                  <RulesPage shell={shell} active={primary === 'rules'} />
-                </div>
-              ) : null}
-              {visited.has('settings') ? (
-                <div className="tdm-page-slot" hidden={primary !== 'settings'}>
-                  <SettingsPage shell={shell} />
-                </div>
-              ) : null}
-
-              {showCatalog && catalogKeep ? (
-                <div
-                  className="tdm-page-slot"
-                  hidden={!catalogActive}
-                >
-                  <CatalogPage
-                    key={`${catalogKeep.work.sourceId}:${catalogKeep.work.url}`}
-                    shell={shell}
-                    work={catalogKeep.work}
-                    from={catalogKeep.from}
-                    resume={catalogActive ? catalogKeep.resume : false}
-                  />
-                </div>
-              ) : null}
-
-              {view.page === 'read-novel' ? (
-                <div className={immerseSlot}>
-                  <NovelReader shell={shell} work={view.work} chapters={view.chapters} index={view.index} from={view.from} />
-                </div>
-              ) : null}
-              {view.page === 'read-manga' ? (
-                <div className={immerseSlot}>
-                  <MangaReader shell={shell} work={view.work} chapters={view.chapters} index={view.index} from={view.from} />
-                </div>
-              ) : null}
-              {view.page === 'play-video' ? (
-                <div className={immerseSlot}>
-                  <VideoPlayer shell={shell} work={view.work} chapters={view.chapters} index={view.index} from={view.from} />
-                </div>
-              ) : null}
-              {view.page === 'play-audio' ? (
-                <div className={immerseSlot}>
-                  <AudioPlayer shell={shell} work={view.work} chapters={view.chapters} index={view.index} from={view.from} />
-                </div>
-              ) : null}
+              <AppRoutes shell={shell} />
             </div>
           </div>
           {canShowAi ? (
@@ -525,6 +599,7 @@ function BusinessPanel({ conversation, service, entry }: PanelProps) {
             </aside>
           ) : null}
         </div>
+        <MusicBar shell={shell} />
       </div>
     </div>
   )
@@ -533,17 +608,13 @@ function BusinessPanel({ conversation, service, entry }: PanelProps) {
 function PanelHost(props: PanelProps & { t: Translate }) {
   return (
     <LocaleProvider t={props.t}>
-      <BusinessPanel {...props} />
+      <AliveScope>
+        <MemoryRouter initialEntries={['/library']}>
+          <BusinessPanel {...props} />
+        </MemoryRouter>
+      </AliveScope>
     </LocaleProvider>
   )
-}
-
-function isPrimary(view: ViewState): view is { page: PrimaryView } {
-  return PRIMARY_PAGES.includes(view.page as PrimaryView)
-}
-
-function isReader(view: ViewState): view is { page: 'read-novel' | 'read-manga' | 'play-video' | 'play-audio', work: Work, chapters: Chapter[], index: number, from: PrimaryView } {
-  return view.page === 'read-novel' || view.page === 'read-manga' || view.page === 'play-video' || view.page === 'play-audio'
 }
 
 export const inject = ['desktopWorkbenches', 'locale']
@@ -574,7 +645,7 @@ export function apply(ctx: {
     return
   }
 
-  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'taichi-dsh-media: dictionaries')
+  ctx.effect(() => { ctx.locale.register(NS, { zh, en }) }, 'taichi-dsh-media: dictionaries')
   const t = ctx.locale.bind(NS)
 
   ctx.effect(() => ctx.desktopWorkbenches.register({

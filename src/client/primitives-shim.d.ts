@@ -16,6 +16,9 @@ declare module '@deepseek-ai/dsh-client-ui-primitives' {
     children?: ReactNode
     'aria-label'?: string
     'aria-pressed'?: boolean | 'true' | 'false'
+    'aria-expanded'?: boolean | 'true' | 'false'
+    'aria-haspopup'?: boolean | 'menu' | 'listbox' | 'tree' | 'grid' | 'dialog'
+    'aria-current'?: 'page' | undefined
     'aria-busy'?: boolean | 'true' | 'false'
     'data-dsh-workbench-toolbar'?: string
   } & React.RefAttributes<HTMLButtonElement>>
@@ -99,14 +102,16 @@ declare module '@deepseek-ai/dsh-client-ui-primitives' {
   export function Menu(props: {
     open: boolean
     onClose: () => void
-    items?: MenuItem[]
+    items: readonly MenuItem[]
     selectedId?: string
-    onSelect?: (id: string) => void
+    onSelect: (id: string) => void
     align?: 'start' | 'end'
-    side?: 'top' | 'bottom'
+    side?: 'top' | 'bottom' | 'right'
     portal?: boolean
+    compact?: boolean
     autoFocus?: boolean
     anchor?: ReactNode
+    className?: string
   }): React.JSX.Element
 
   export function IconSearchOutlineRegular(props: { size?: number, className?: string }): React.JSX.Element

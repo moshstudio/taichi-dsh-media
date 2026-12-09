@@ -55,6 +55,9 @@ export function SearchPage({ shell, from }: { shell: Shell, from: PrimaryView })
     label: item === 'all' ? t('kindAll') : t(KIND_KEY[item])
   }))
   const searching = busy && page === 1
+  const resultCount = groups
+    ? visible.reduce((total, kind) => total + (groups[kind]?.length || 0), 0)
+    : 0
 
   return (
     <section className="tdm-page">
@@ -156,6 +159,8 @@ export function SearchPage({ shell, from }: { shell: Shell, from: PrimaryView })
         >
           {t('searchNextPage')}
         </Button>
+      ) : resultCount > 0 && !busy ? (
+        <p className="tdm-muted tdm-list-end">{t('listNoMore')}</p>
       ) : null}
     </section>
   )

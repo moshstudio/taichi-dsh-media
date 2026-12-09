@@ -41,6 +41,7 @@ await esbuild.build({
   },
   external: [
     'react',
+    'react-dom',
     '@deepseek-ai/dsh-client-ui-primitives'
   ],
   logLevel: 'info',

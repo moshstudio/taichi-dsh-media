@@ -1,4 +1,5 @@
 import React from 'react'
+import { useActivate } from 'react-activation'
 import {
   Button,
   Input,
@@ -57,7 +58,7 @@ type ImportResponse = {
   sources: SourceItem[]
 }
 
-export function RulesPage({ shell, active = true }: { shell: Shell, active?: boolean }) {
+export function RulesPage({ shell }: { shell: Shell }) {
   const { t, pushToast } = useLocale()
   const [sources, setSources] = React.useState<SourceItem[] | null>(null)
   const [loadError, setLoadError] = React.useState<string | null>(null)
@@ -80,6 +81,10 @@ export function RulesPage({ shell, active = true }: { shell: Shell, active?: boo
   const [detail, setDetail] = React.useState<{ summary: SourceItem, rule: Record<string, unknown> | null } | null>(null)
   const [testBusy, setTestBusy] = React.useState(false)
   const [testResults, setTestResults] = React.useState<Record<string, SourceTestStatus | SourceTestResult> | null>(null)
+  const [settingsOpen, setSettingsOpen] = React.useState(false)
+  const [testKeyword, setTestKeyword] = React.useState(shell.settings.testKeyword)
+  const [settingsBusy, setSettingsBusy] = React.useState(false)
+  const [settingsError, setSettingsError] = React.useState<string | null>(null)
   const importTouched = React.useRef(false)
   const loadGen = React.useRef(0)
   const detailGen = React.useRef(0)
@@ -130,10 +135,8 @@ export function RulesPage({ shell, active = true }: { shell: Shell, active?: boo
       })
   }, [explain])
 
-  React.useEffect(() => {
-    if (!active) return
-    load()
-  }, [active, load])
+  React.useEffect(() => { load() }, [load])
+  useActivate(() => { load() })
 
   React.useEffect(() => {
     if (importTouched.current || sources === null || pending) return
@@ -177,6 +180,26 @@ export function RulesPage({ shell, active = true }: { shell: Shell, active?: boo
   function collapseImport() {
     importTouched.current = true
     setImportOpen(false)
+  }
+
+  function openSettings() {
+    setTestKeyword(shell.settings.testKeyword)
+    setSettingsError(null)
+    setSettingsOpen(true)
+  }
+
+  async function saveSettings() {
+    const next = testKeyword.trim()
+    setSettingsBusy(true)
+    setSettingsError(null)
+    try {
+      await shell.updateSettings({ testKeyword: next })
+      setSettingsOpen(false)
+    } catch (err) {
+      setSettingsError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSettingsBusy(false)
+    }
   }
 
   function shownKind(item: ImportPreview): MediaKind | null {
@@ -625,11 +648,15 @@ export function RulesPage({ shell, active = true }: { shell: Shell, active?: boo
             <Button variant="outline" disabled={importBusy} onClick={() => fileRef.current?.click()}>
               {t('rulesImportFile')}
             </Button>
+            <Button variant="outline" onClick={openSettings}>{t('rulesSettings')}</Button>
           </div>
         ) : (
           <>
             <div className="tdm-toolbar-row">
               <h2 className="tdm-section-title">{t('rulesImport')}</h2>
+              <Button variant="outline" size="sm" onClick={openSettings}>
+                {t('rulesSettings')}
+              </Button>
               <Button variant="outline" size="sm" onClick={collapseImport}>
                 {t('rulesImportHide')}
               </Button>
@@ -882,6 +909,48 @@ export function RulesPage({ shell, active = true }: { shell: Shell, active?: boo
           </FadeIn>
         ) : null}
       </div>
+
+      <Modal
+        open={settingsOpen}
+        onClose={() => { if (!settingsBusy) setSettingsOpen(false) }}
+        title={t('rulesSettingsTitle')}
+        closeLabel={t('close')}
+        footer={(
+          <>
+            <Button variant="ghost" disabled={settingsBusy} onClick={() => setSettingsOpen(false)}>{t('cancel')}</Button>
+            <Button
+              variant="primary"
+              disabled={settingsBusy}
+              icon={settingsBusy ? <Spinner size={14} /> : undefined}
+              onClick={() => void saveSettings()}
+            >
+              {t('rulesSettingsSave')}
+            </Button>
+          </>
+        )}
+      >
+        <div className="tdm-settings">
+          <label className="tdm-settings__row tdm-settings__row--stack">
+            <span>{t('settingsTestKeyword')}</span>
+            <Input
+              className="tdm-field tdm-field--line"
+              value={testKeyword}
+              placeholder={t('settingsTestKeywordPlaceholder')}
+              aria-label={t('settingsTestKeywordLabel')}
+              disabled={settingsBusy}
+              onChange={event => setTestKeyword(event.target.value)}
+              onKeyDown={event => {
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  void saveSettings()
+                }
+              }}
+            />
+            <p className="tdm-muted tdm-settings__hint">{t('settingsTestKeywordHint')}</p>
+          </label>
+          {settingsError ? <Fault>{settingsError}</Fault> : null}
+        </div>
+      </Modal>
 
       <Modal
         open={scriptOpen}

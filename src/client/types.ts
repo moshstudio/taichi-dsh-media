@@ -67,23 +67,49 @@ export interface SourceItem {
   browserRequired: boolean
 }
 
+export interface ChapterOpenOpts {
+  chapterPage?: number
+  hasMore?: boolean
+}
+
+/** Active audio queue. Same shape as a reader session, but it stays off the /read route. */
+export interface PlaybackSession {
+  work: Work
+  chapters: Chapter[]
+  index: number
+  from: PrimaryView
+  chapterPage: number
+  hasMore: boolean
+}
+
 export type ViewState =
   | { page: PrimaryView }
   | { page: 'catalog', work: Work, from: PrimaryView, resume: boolean }
-  | { page: ReaderName, work: Work, chapters: Chapter[], index: number, from: PrimaryView }
+  | {
+    page: ReaderName
+    work: Work
+    chapters: Chapter[]
+    index: number
+    from: PrimaryView
+    chapterPage: number
+    hasMore: boolean
+  }
 
 export interface Shell {
   settings: MediaSettings
   dataDir: string
   pendingDiscoverId: string | null
+  nowPlaying: PlaybackSession | null
   updateSettings: (patch: Partial<MediaSettings>) => Promise<void>
   openWork: (work: Work, from: PrimaryView, resume?: boolean) => void
-  openChapter: (work: Work, chapters: Chapter[], index: number, from: PrimaryView) => void
+  openChapter: (work: Work, chapters: Chapter[], index: number, from: PrimaryView, opts?: ChapterOpenOpts) => void
+  clearNowPlaying: () => void
+  shiftNowPlaying: (delta: number) => void
+  jumpNowPlaying: (index: number) => void
   back: () => void
   go: (page: PrimaryView) => void
   openDiscover: (kind: MediaKind, sourceId: string) => void
   clearPendingDiscover: () => void
-  setNovelChromeOpen: (open: boolean) => void
 }
 
 export const KIND_KEY: Record<MediaKind, string> = {
@@ -110,9 +136,9 @@ export const TITLE_KEY: Record<ViewState['page'], string> = {
 }
 
 export const FONT_PX: Record<FontSize, number> = {
-  small: 16,
-  medium: 19,
-  large: 23
+  small: 18,
+  medium: 22,
+  large: 26
 }
 
 export const LINE_HEIGHT: Record<LineHeight, number> = {
@@ -122,9 +148,9 @@ export const LINE_HEIGHT: Record<LineHeight, number> = {
 }
 
 export const CONTENT_WIDTH: Record<ContentWidth, number> = {
-  narrow: 640,
-  regular: 800,
-  wide: 960
+  narrow: 680,
+  regular: 860,
+  wide: 1080
 }
 
 export function readerFor(kind: MediaKind): ReaderName {

@@ -4,11 +4,11 @@ import {
   IconArchiveOutlineRegular,
   IconChevronLeftOutlineRegular,
   IconChevronRightOutlineRegular,
-  IconLikeOutlineRegular,
   IconLoadingOutlineRegular,
   IconPlayOutlineRegular,
   IconSearchOutlineRegular,
   IconWarningOutlineRegular,
+  SegmentedControl,
   SegmentedTabs
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SegmentedTab } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -204,6 +204,18 @@ export function FixedTabs<Value extends string>({
   className?: string
 }) {
   if (options.length === 0) return null
+  if (options.length <= 3) {
+    return (
+      <SegmentedControl
+        id={id}
+        label={label}
+        value={value}
+        options={options}
+        onChange={onChange}
+        className={['tdm-fixed-tabs', className].filter(Boolean).join(' ')}
+      />
+    )
+  }
   const items = toSegmentedTabs(id, options) as [SegmentedTab<Value>, ...SegmentedTab<Value>[]]
   return (
     <SegmentedTabs
@@ -428,7 +440,7 @@ export function FavoriteButton({
       label={label}
       busy={busy}
       pressed={active}
-      icon={<IconLikeOutlineRegular size={14} />}
+      icon={<IconArchiveOutlineRegular size={14} />}
       onClick={onClick}
     />
   )

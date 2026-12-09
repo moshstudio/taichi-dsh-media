@@ -1,7 +1,9 @@
 import React from 'react'
 import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives'
 import { api } from '../api.ts'
+import { dedupeChapters } from '../chapters.ts'
 import { useLocale } from '../locale-context.tsx'
+import { readCatalogSnapshot, writeCatalogSnapshot } from '../session-cache.ts'
 import type { Chapter, MediaKind, PrimaryView, Shell, Work } from '../types.ts'
 import { KIND_KEY } from '../types.ts'
 import { Cover, FadeIn, Fault, FavoriteButton, FixedTabs, ResumeMark, SkeletonList, Spinner, StateView } from '../ui.tsx'
@@ -32,21 +34,63 @@ export function CatalogPage({
   resume: boolean
 }) {
   const { t } = useLocale()
-  const [chapters, setChapters] = React.useState<Chapter[] | null>(null)
-  const [page, setPage] = React.useState(1)
-  const [hasMore, setHasMore] = React.useState(false)
+  const snapshot = React.useMemo(
+    () => readCatalogSnapshot(work.sourceId, work.url),
+    [work.sourceId, work.url]
+  )
+  const restoredThrough = React.useRef(snapshot?.chapters ? snapshot.page : 0)
+  const [chapters, setChapters] = React.useState<Chapter[] | null>(() => snapshot?.chapters ?? null)
+  const [page, setPage] = React.useState(() => snapshot?.page ?? 1)
+  const [hasMore, setHasMore] = React.useState(() => snapshot?.hasMore ?? false)
   const [error, setError] = React.useState<string | null>(null)
-  const [favorite, setFavorite] = React.useState(false)
+  const [favorite, setFavorite] = React.useState(() => snapshot?.favorite ?? false)
   const [busy, setBusy] = React.useState(false)
   const [loadingMore, setLoadingMore] = React.useState(false)
-  const [order, setOrder] = React.useState<'asc' | 'desc'>('asc')
-  const [query, setQuery] = React.useState('')
-  const [synopsisOpen, setSynopsisOpen] = React.useState(false)
+  const [order, setOrder] = React.useState<'asc' | 'desc'>(() => snapshot?.order ?? 'asc')
+  const [query, setQuery] = React.useState(() => snapshot?.query ?? '')
+  const [synopsisOpen, setSynopsisOpen] = React.useState(() => snapshot?.synopsisOpen ?? false)
   const [synopsisOverflow, setSynopsisOverflow] = React.useState(false)
   const resumed = React.useRef(false)
   const progressRef = React.useRef<HTMLButtonElement>(null)
   const synopsisRef = React.useRef<HTMLParagraphElement>(null)
+  const pageRef = React.useRef<HTMLElement>(null)
+  const scrollTopRef = React.useRef(snapshot?.scrollTop ?? 0)
+  const stateRef = React.useRef({
+    chapters: snapshot?.chapters ?? null as Chapter[] | null,
+    page: snapshot?.page ?? 1,
+    hasMore: snapshot?.hasMore ?? false,
+    order: (snapshot?.order ?? 'asc') as 'asc' | 'desc',
+    query: snapshot?.query ?? '',
+    synopsisOpen: snapshot?.synopsisOpen ?? false,
+    favorite: snapshot?.favorite ?? false
+  })
   const [jumpToken, setJumpToken] = React.useState(0)
+  const [showTop, setShowTop] = React.useState(false)
+  const [scrollReady, setScrollReady] = React.useState(() => Boolean(snapshot?.chapters))
+
+  stateRef.current = {
+    chapters,
+    page,
+    hasMore,
+    order,
+    query,
+    synopsisOpen,
+    favorite
+  }
+
+  const persist = React.useCallback(() => {
+    const current = stateRef.current
+    writeCatalogSnapshot(work.sourceId, work.url, {
+      chapters: current.chapters,
+      page: current.page,
+      hasMore: current.hasMore,
+      order: current.order,
+      query: current.query,
+      synopsisOpen: current.synopsisOpen,
+      scrollTop: scrollTopRef.current,
+      favorite: current.favorite
+    })
+  }, [work.sourceId, work.url])
 
   React.useEffect(() => {
     api('/library', {
@@ -68,6 +112,10 @@ export function CatalogPage({
   }, [work.sourceId, work.url])
 
   React.useEffect(() => {
+    if (page <= restoredThrough.current) {
+      setScrollReady(true)
+      return
+    }
     let cancelled = false
     setError(null)
     if (page === 1) setChapters(null)
@@ -80,11 +128,13 @@ export function CatalogPage({
       const next = body.chapters || []
       setChapters(current => page === 1 ? next : dedupeChapters([...(current || []), ...next]))
       setHasMore(Boolean(body.hasMore))
+      setScrollReady(true)
     }).catch(err => {
       if (!cancelled) {
         if (page === 1) setChapters([])
         setHasMore(false)
         setError(err instanceof Error ? err.message : String(err))
+        setScrollReady(true)
       }
     }).finally(() => {
       if (!cancelled) setLoadingMore(false)
@@ -97,8 +147,8 @@ export function CatalogPage({
     const index = chapters.findIndex(chapter => chapter.url === work.progressUrl)
     if (index < 0) return
     resumed.current = true
-    shell.openChapter(work, chapters, index, from)
-  }, [resume, chapters, work, from, shell])
+    shell.openChapter(work, chapters, index, from, { chapterPage: page, hasMore })
+  }, [resume, chapters, work, from, shell, page, hasMore])
 
   const description = work.description?.trim() || ''
   React.useLayoutEffect(() => {
@@ -112,6 +162,47 @@ export function CatalogPage({
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     progressRef.current?.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' })
   }, [jumpToken])
+
+  const isNovel = work.kind === 'novel'
+
+  React.useEffect(() => {
+    const pageNode = pageRef.current
+    if (!pageNode) return
+    const slot = pageNode.closest('.tdm-page-slot')
+    const targets = [pageNode, slot instanceof HTMLElement ? slot : null].filter((node): node is HTMLElement => Boolean(node))
+    const onScroll = () => {
+      const top = Math.max(0, ...targets.map(node => node.scrollTop))
+      scrollTopRef.current = top
+      setShowTop(top > 280)
+    }
+    targets.forEach(node => node.addEventListener('scroll', onScroll, { passive: true }))
+    onScroll()
+    return () => {
+      targets.forEach(node => node.removeEventListener('scroll', onScroll))
+    }
+  }, [work.kind, chapters])
+
+  React.useLayoutEffect(() => {
+    if (!scrollReady) return
+    const target = scrollTopRef.current
+    if (target <= 0) return
+    const pageNode = pageRef.current
+    const slot = pageNode?.closest('.tdm-page-slot')
+    if (pageNode) pageNode.scrollTop = target
+    if (slot instanceof HTMLElement) slot.scrollTop = target
+  }, [scrollReady, chapters])
+
+  React.useEffect(() => () => { persist() }, [persist])
+
+  function scrollToTop() {
+    const pageNode = pageRef.current
+    const slot = pageNode?.closest('.tdm-page-slot')
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const behavior: ScrollBehavior = reduce ? 'auto' : 'smooth'
+    pageNode?.scrollTo({ top: 0, behavior })
+    if (slot instanceof HTMLElement) slot.scrollTo({ top: 0, behavior })
+    scrollTopRef.current = 0
+  }
 
   async function toggleFavorite() {
     setBusy(true)
@@ -141,7 +232,14 @@ export function CatalogPage({
   function openAt(index: number) {
     if (!chapters || !chapters[index]) return
     const chapter = chapters[index]
-    shell.openChapter({ ...work, progressUrl: chapter.url, progressName: chapter.name }, chapters, index, from)
+    persist()
+    shell.openChapter(
+      { ...work, progressUrl: chapter.url, progressName: chapter.name },
+      chapters,
+      index,
+      from,
+      { chapterPage: page, hasMore }
+    )
   }
 
   const progressIndex = chapters?.findIndex(chapter => chapter.url === work.progressUrl) ?? -1
@@ -166,7 +264,6 @@ export function CatalogPage({
   }, [chapters, needle, order])
 
   const actionLabel = progressChapter ? t(CONTINUE_KEY[work.kind]) : t(START_KEY[work.kind])
-  const isNovel = work.kind === 'novel'
   const latestChapter = chapters && chapters.length > 0 ? chapters[chapters.length - 1] : undefined
   const loadedLabel = chapters
     ? t(hasMore ? 'catalogLoadedMore' : 'catalogLoadedCount', { count: chapters.length })
@@ -190,38 +287,60 @@ export function CatalogPage({
   )
 
   return (
-    <section className="tdm-page">
+    <>
+    <section ref={pageRef} className="tdm-page tdm-page--catalog">
+      {showTop ? (
+        <div className="tdm-catalog-top-wrap">
+          <button
+            type="button"
+            className="tdm-catalog-top"
+            aria-label={t('catalogBackToTop')}
+            title={t('catalogBackToTop')}
+            onClick={scrollToTop}
+          >
+            <CatalogTopIcon />
+          </button>
+        </div>
+      ) : null}
       {isNovel ? (
-        <section className="tdm-book-info">
-          <div className="tdm-book-info__cover">
-            {work.cover ? (
-              <div className="tdm-book-info__wash" style={{ backgroundImage: `url("${work.cover}")` }} aria-hidden="true" />
-            ) : null}
-            <Cover src={work.cover} title={work.name} width={cover.width} height={cover.height} />
+        <section className="tdm-book-card">
+          <div className="tdm-book-card__row">
+            <Cover src={work.cover} title={work.name} width={125} height={180} />
+            <div className="tdm-book-card__main">
+              <h2 className="tdm-book-card__name">{work.name}</h2>
+              <p className="tdm-book-card__author">{work.author || t('bookAuthorUnknown')}</p>
+              <dl className="tdm-book-card__meta">
+                <div>
+                  <dt>{t('bookSource')}</dt>
+                  <dd>{work.sourceName || '-'}</dd>
+                </div>
+                <div>
+                  <dt>{t('bookLatest')}</dt>
+                  <dd>{latestChapter?.name || '-'}</dd>
+                </div>
+                <div>
+                  <dt>{t('bookProgress')}</dt>
+                  <dd>{progressChapter?.name || '-'}</dd>
+                </div>
+              </dl>
+            </div>
           </div>
-          <div className="tdm-book-info__body">
-            <h2 className="tdm-book-info__name">{work.name}</h2>
-            <p>{t('bookAuthor')}：{work.author || t('bookAuthorUnknown')}</p>
-            <p>{t('bookSource')}：{work.sourceName}</p>
-            {latestChapter ? <p>{t('bookLatest')}：{latestChapter.name}</p> : null}
-            {description ? (
-              <div className="tdm-synopsis-wrap">
-                <p
-                  ref={synopsisRef}
-                  className={synopsisOpen ? 'tdm-synopsis' : 'tdm-synopsis tdm-synopsis--clamp'}
-                >
-                  {description}
-                </p>
-                {synopsisOverflow || synopsisOpen ? (
-                  <Button variant="ghost" size="sm" onClick={() => setSynopsisOpen(current => !current)}>
-                    {synopsisOpen ? t('catalogCollapse') : t('catalogExpand')}
-                  </Button>
-                ) : null}
-              </div>
-            ) : null}
-            {progressChapter ? <p className="tdm-muted">{progressChapter.name}</p> : null}
-            {actions}
-          </div>
+          {description ? (
+            <div className="tdm-synopsis-wrap">
+              <p className="tdm-book-card__label">{t('bookSynopsis')}</p>
+              <p
+                ref={synopsisRef}
+                className={synopsisOpen ? 'tdm-synopsis' : 'tdm-synopsis tdm-synopsis--clamp'}
+              >
+                {description}
+              </p>
+              {synopsisOverflow || synopsisOpen ? (
+                <Button variant="ghost" size="sm" onClick={() => setSynopsisOpen(current => !current)}>
+                  {synopsisOpen ? t('catalogCollapse') : t('catalogExpand')}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
         </section>
       ) : (
         <div className="tdm-catalog-hero">
@@ -250,6 +369,7 @@ export function CatalogPage({
           </div>
         </div>
       )}
+      <div className="tdm-catalog-actions-slot">{actions}</div>
 
       {error ? <Fault>{error}</Fault> : null}
 
@@ -299,7 +419,7 @@ export function CatalogPage({
             {listed.length === 0 ? (
               <StateView tone="empty" label={t('catalogFilterEmpty')} />
             ) : (
-              <ol className={['tdm-chapter-list', isNovel ? 'tdm-chapter-list--novel' : ''].filter(Boolean).join(' ')}>
+              <ol className="tdm-chapter-list tdm-chapter-list--grid">
                 {listed.map(({ chapter, index }) => {
                   const current = index === progressIndex
                   const thumb = showThumb && chapter.cover
@@ -349,25 +469,19 @@ export function CatalogPage({
         >
           {t('catalogLoadMore')}
         </Button>
+      ) : chapters && chapters.length > 0 && !loadingMore ? (
+        <p className="tdm-muted tdm-list-end">{t('listNoMore')}</p>
       ) : null}
-
-      {isNovel ? null : (
-        <div className="tdm-catalog-sticky">
-          {progressChapter ? (
-            <p className="tdm-catalog-sticky__progress">{progressChapter.name}</p>
-          ) : null}
-          {actions}
-        </div>
-      )}
     </section>
+    <div className="tdm-catalog-dock">{actions}</div>
+    </>
   )
 }
 
-function dedupeChapters(chapters: Chapter[]) {
-  const seen = new Set<string>()
-  return chapters.filter(chapter => {
-    if (seen.has(chapter.url)) return false
-    seen.add(chapter.url)
-    return true
-  })
+function CatalogTopIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+      <path d="M4.5 11.5 9 7l4.5 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
 }

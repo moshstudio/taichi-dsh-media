@@ -19,6 +19,14 @@ assert.match(TAICHI_MEDIA_SKILL_CONTENT, /帮我添加这个源/)
 assert.match(TAICHI_MEDIA_SKILL_CONTENT, /为它写好规则，导入多阅/)
 assert.match(TAICHI_MEDIA_SKILL_CONTENT, /taichi_media_import_sources/)
 assert.match(TAICHI_MEDIA_SKILL_CONTENT, /needsConfirm/)
+assert.match(TAICHI_MEDIA_SKILL_CONTENT, /三层，缺一不可/)
+assert.match(TAICHI_MEDIA_SKILL_CONTENT, /chapterList/)
+assert.match(TAICHI_MEDIA_SKILL_CONTENT, /contentItems/)
+assert.match(TAICHI_MEDIA_SKILL_CONTENT, /搜索和发现列出书/)
+assert.match(TAICHI_MEDIA_SKILL_CONTENT, /搜索和发现列出漫画、图集或壁纸/)
+assert.match(TAICHI_MEDIA_SKILL_CONTENT, /搜索和发现列出影视/)
+assert.match(TAICHI_MEDIA_SKILL_CONTENT, /搜索和发现列出歌单、专辑或有声作品/)
+assert.match(TAICHI_MEDIA_SKILL_CONTENT, /不检查章节和内容/)
 
 const registered = []
 const dispose = registerMediaAgentSkill({

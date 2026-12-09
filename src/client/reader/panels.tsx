@@ -4,6 +4,8 @@ import { useLocale } from '../locale-context.tsx'
 import type { Chapter, ContentWidth, FontSize, LineHeight, ReadingBackground, Shell } from '../types.ts'
 import { FixedTabs, StateView } from '../ui.tsx'
 
+const RATES = ['0.75', '1', '1.25', '1.5', '2'] as const
+
 export function TocPanel({
   chapters,
   index,
@@ -90,7 +92,8 @@ export function TocPanel({
   )
 }
 
-export function SettingsPanel({ shell }: { shell: Shell }) {
+/** Novel-only: font, line height, column width, paper tone. */
+export function NovelSettingsPanel({ shell }: { shell: Shell }) {
   const { t } = useLocale()
   const fontOptions: Array<{ value: FontSize, label: string }> = [
     { value: 'small', label: t('settingsFontSmall') },
@@ -165,6 +168,101 @@ export function SettingsPanel({ shell }: { shell: Shell }) {
           ))}
         </div>
       </div>
+    </div>
+  )
+}
+
+/** @deprecated Prefer NovelSettingsPanel. */
+export const SettingsPanel = NovelSettingsPanel
+
+/** Manga-only: jump to a page within the current chapter. */
+export function MangaPagePanel({
+  pageIndex,
+  pageCount,
+  onJump
+}: {
+  pageIndex: number
+  pageCount: number
+  onJump: (pageIndex: number) => void
+}) {
+  const { t } = useLocale()
+  const [draft, setDraft] = React.useState(String(pageIndex + 1))
+
+  React.useEffect(() => {
+    setDraft(String(pageIndex + 1))
+  }, [pageIndex])
+
+  function commit() {
+    if (pageCount <= 0) return
+    const parsed = Number.parseInt(draft, 10)
+    if (!Number.isFinite(parsed)) {
+      setDraft(String(pageIndex + 1))
+      return
+    }
+    const next = Math.min(pageCount, Math.max(1, parsed)) - 1
+    setDraft(String(next + 1))
+    onJump(next)
+  }
+
+  return (
+    <div className="tdm-or-settings">
+      <p className="tdm-muted" style={{ margin: '0 0 12px' }}>
+        {pageCount > 0
+          ? t('mangaPage', { current: pageIndex + 1, total: pageCount })
+          : t('mangaPageEmpty')}
+      </p>
+      <label className="tdm-or-settings__row">
+        <span>{t('mangaPageJump')}</span>
+        <div className="tdm-or-settings__actions">
+          <Input
+            className="tdm-field tdm-field--line"
+            type="number"
+            min={1}
+            max={Math.max(1, pageCount)}
+            inputMode="numeric"
+            disabled={pageCount <= 0}
+            aria-label={t('mangaPageJump')}
+            value={draft}
+            onChange={event => setDraft(event.target.value)}
+            onKeyDown={event => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                commit()
+              }
+            }}
+          />
+          <Button variant="primary" size="sm" disabled={pageCount <= 0} onClick={commit}>
+            {t('mangaPageGo')}
+          </Button>
+        </div>
+      </label>
+    </div>
+  )
+}
+
+/** Video/audio: playback speed only (stream lines stay in the player body). */
+export function PlaybackRatePanel({ shell }: { shell: Shell }) {
+  const { t } = useLocale()
+  const rateValue = String(shell.settings.playbackRate)
+  const rate = (RATES as readonly string[]).includes(rateValue) ? rateValue : '1'
+  const rateOptions = RATES.map(item => ({
+    value: item,
+    label: Number(item).toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1')
+  }))
+
+  return (
+    <div className="tdm-or-settings">
+      <label className="tdm-or-settings__row">
+        <span>{t('settingsRate')}</span>
+        <FixedTabs
+          id="tdm-or-rate"
+          label={t('settingsRate')}
+          size="sm"
+          value={rate as typeof RATES[number]}
+          options={rateOptions}
+          onChange={value => { void shell.updateSettings({ playbackRate: Number(value) }) }}
+        />
+      </label>
     </div>
   )
 }
