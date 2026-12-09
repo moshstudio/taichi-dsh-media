@@ -66,6 +66,8 @@
   "dependencies": {
     "@any-reader/core": "1.11.12",
     "@any-reader/rule-utils": "1.11.12",
+    "artplayer": "^5.4.0",
+    "hls.js": "^1.7.5",
     "react-activation": "^0.13.4",
     "react-router-dom": "^6.30.6"
   }

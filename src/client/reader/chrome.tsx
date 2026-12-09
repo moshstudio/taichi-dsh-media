@@ -19,6 +19,7 @@ export function ReaderChrome({
   settingsTitle,
   settingsCloseLabel,
   settingsContent,
+  arrowKeys = true,
   panel,
   onBack,
   onPrev,
@@ -41,6 +42,8 @@ export function ReaderChrome({
   settingsCloseLabel?: string
   /** When set with onToggleSettings, shows the settings tool and drawer body. */
   settingsContent?: React.ReactNode
+  /** When false, left/right stay with the focused player instead of changing chapter. */
+  arrowKeys?: boolean
   panel: ReaderPanel
   onBack: () => void
   onPrev: () => void
@@ -68,6 +71,7 @@ export function ReaderChrome({
         onClosePanel()
         return
       }
+      if (!arrowKeys) return
       if (event.key === 'ArrowLeft') {
         event.preventDefault()
         onPrev()
@@ -78,7 +82,7 @@ export function ReaderChrome({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [panel, onClosePanel, onPrev, onNext])
+  }, [panel, arrowKeys, onClosePanel, onPrev, onNext])
 
   return (
     <>

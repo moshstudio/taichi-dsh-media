@@ -16,14 +16,21 @@ export function exposeImage(sourceId: string, host: string, url: string) {
   return mediaPath(sourceId, absolute)
 }
 
+const URI_ATTR = /URI="([^"]*)"/gi
+
+export function rewritePlaylist(text: string, playlistUrl: string, sourceId: string) {
+  return text.split(/\r?\n/).map(line => rewritePlaylistLine(line, playlistUrl, sourceId)).join('\n')
+}
+
 export async function proxyMedia(root: string, sourceId: string, target: string, range: string | null): Promise<Response> {
   if (!sourceId || !target) throw new ImportError('缺少媒体地址。')
   const { summary, rule } = await readStoredRule(root, sourceId)
   if (!summary.enabled) throw new ImportError('这个源已停用。')
-  const headers = headersFromRule(rule, summary.host)
-  if (range) headers.range = range
+  const baseHeaders = headersFromRule(rule, summary.host)
   let current = await publicUrl(target)
   for (let hop = 0; hop < HOP_LIMIT; hop += 1) {
+    const headers = { ...baseHeaders }
+    if (range && !isPlaylistUrl(current.href)) headers.range = range
     const response = await fetch(current, { headers, redirect: 'manual' })
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get('location')
@@ -31,15 +38,173 @@ export async function proxyMedia(root: string, sourceId: string, target: string,
       current = await publicUrl(new URL(location, current).href)
       continue
     }
-    const outbound = new Headers()
-    for (const name of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
-      const value = response.headers.get(name)
-      if (value) outbound.set(name, value)
+    if (await shouldRewritePlaylist(current.href, response)) {
+      if (response.status === 206) {
+        await response.body?.cancel()
+        const again = await fetch(current, { headers: { ...baseHeaders }, redirect: 'manual' })
+        if (again.status >= 300 && again.status < 400) {
+          const location = again.headers.get('location')
+          if (!location) throw new ImportError('媒体地址跳转无效。')
+          current = await publicUrl(new URL(location, current).href)
+          continue
+        }
+        return playlistResponse(again, current.href, sourceId)
+      }
+      return playlistResponse(response, current.href, sourceId)
     }
-    outbound.set('cache-control', 'private, max-age=300')
-    return new Response(response.body, { status: response.status, headers: outbound })
+    return mediaResponse(response, range)
   }
   throw new ImportError('媒体地址跳转过多。')
+}
+
+function rewritePlaylistLine(line: string, playlistUrl: string, sourceId: string) {
+  const trimmed = line.trim()
+  if (!trimmed) return line
+  if (trimmed.startsWith('#')) {
+    if (!/URI="/i.test(trimmed)) return line
+    return line.replace(URI_ATTR, (full, uri: string) => {
+      const next = proxyPlaylistUri(uri, playlistUrl, sourceId)
+      return next ? `URI="${next}"` : full
+    })
+  }
+  return proxyPlaylistUri(trimmed, playlistUrl, sourceId) || line
+}
+
+function proxyPlaylistUri(raw: string, playlistUrl: string, sourceId: string) {
+  const value = raw.trim()
+  if (!value || /^(data:|blob:)/i.test(value)) return ''
+  if (isMediaProxy(value)) return value
+  let absolute = ''
+  try {
+    absolute = new URL(value, playlistUrl).href
+  } catch {
+    return ''
+  }
+  if (!/^https?:\/\//i.test(absolute) || isMediaProxy(absolute)) return absolute
+  return mediaPath(sourceId, absolute)
+}
+
+function isMediaProxy(url: string) {
+  if (url.startsWith('/api/taichi-dsh-media/media?')) return true
+  try {
+    return new URL(url, 'http://local.invalid').pathname === '/api/taichi-dsh-media/media'
+  } catch {
+    return false
+  }
+}
+
+function isPlaylistUrl(url: string) {
+  return /\.m3u8(?:$|[?#])/i.test(url)
+}
+
+function isPlaylistType(type: string) {
+  return /mpegurl/i.test(type)
+}
+
+async function shouldRewritePlaylist(url: string, response: Response) {
+  const type = response.headers.get('content-type') || ''
+  if (isPlaylistUrl(url) || isPlaylistType(type)) return true
+  if (!response.ok || !response.body) return false
+  if (type && !/^text\/plain\b/i.test(type)) return false
+  const lengthHeader = response.headers.get('content-length')
+  if (!lengthHeader) return false
+  const length = Number(lengthHeader)
+  if (!Number.isFinite(length) || length <= 0 || length > 1_000_000) return false
+  const head = await response.clone().text()
+  return head.trimStart().startsWith('#EXTM3U')
+}
+
+function mediaResponse(response: Response, range: string | null) {
+  const outbound = new Headers()
+  for (const name of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+    const value = response.headers.get(name)
+    if (value) outbound.set(name, value)
+  }
+  if (!outbound.has('accept-ranges')) outbound.set('accept-ranges', 'bytes')
+  outbound.set('cache-control', 'private, no-store')
+  outbound.set('vary', 'Range')
+  const total = Number(response.headers.get('content-length'))
+  if (range && response.status === 200 && Number.isFinite(total) && total >= 0 && response.body) {
+    const span = parseByteRange(range, total)
+    if (span === 'invalid') {
+      outbound.set('content-range', `bytes */${total}`)
+      outbound.delete('content-length')
+      return new Response(null, { status: 416, headers: outbound })
+    }
+    if (span) {
+      const length = span.end - span.start + 1
+      outbound.set('content-range', `bytes ${span.start}-${span.end}/${total}`)
+      outbound.set('content-length', String(length))
+      return new Response(sliceBody(response.body, span.start, length), { status: 206, headers: outbound })
+    }
+  }
+  return new Response(response.body, { status: response.status, headers: outbound })
+}
+
+function parseByteRange(header: string, size: number): { start: number, end: number } | 'invalid' | null {
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(header.trim())
+  if (!match || (!match[1] && !match[2])) return null
+  const sizeEnd = Math.max(0, size - 1)
+  let start = match[1] ? Number(match[1]) : Number.NaN
+  let end = match[2] ? Number(match[2]) : Number.NaN
+  if (!Number.isFinite(start)) {
+    if (!Number.isFinite(end) || end <= 0) return 'invalid'
+    start = Math.max(0, size - end)
+    end = sizeEnd
+  } else if (!Number.isFinite(end) || end > sizeEnd) {
+    end = sizeEnd
+  }
+  if (start > sizeEnd || end < start) return 'invalid'
+  return { start, end }
+}
+
+function sliceBody(body: ReadableStream<Uint8Array>, start: number, length: number) {
+  const reader = body.getReader()
+  let skipped = 0
+  let sent = 0
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      while (sent < length) {
+        const { done, value } = await reader.read()
+        if (done || !value) {
+          controller.close()
+          return
+        }
+        let chunk = value
+        if (skipped < start) {
+          const need = start - skipped
+          if (chunk.byteLength <= need) {
+            skipped += chunk.byteLength
+            continue
+          }
+          chunk = chunk.subarray(need)
+          skipped = start
+        }
+        const remain = length - sent
+        if (chunk.byteLength > remain) chunk = chunk.subarray(0, remain)
+        sent += chunk.byteLength
+        controller.enqueue(chunk)
+        if (sent >= length) {
+          controller.close()
+          await reader.cancel()
+          return
+        }
+      }
+    },
+    cancel() {
+      return reader.cancel()
+    }
+  })
+}
+
+function playlistResponse(response: Response, playlistUrl: string, sourceId: string) {
+  return response.text().then(text => {
+    const outbound = new Headers()
+    outbound.set('content-type', 'application/vnd.apple.mpegurl; charset=utf-8')
+    outbound.set('cache-control', 'private, max-age=60')
+    const status = response.status >= 400 ? response.status : 200
+    return new Response(rewritePlaylist(text, playlistUrl, sourceId), { status, headers: outbound })
+  })
 }
 
 export function absoluteUrl(value: string, host: string) {

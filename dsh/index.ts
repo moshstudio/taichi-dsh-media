@@ -4,7 +4,7 @@ import { registerMediaAgentTools } from '../src/server/agent-tools.ts'
 import { loadChapters, loadContent, loadDiscover, loadDiscoverMap, searchCatalog, testSources } from '../src/server/catalog.ts'
 import { ImportError, batchSources, deleteSource, exportRules, importSources, isMediaKind, listSources, readStoredRule, setSourceEnabled, setSourceKind } from '../src/server/sources.ts'
 import { readLibrary, updateLibrary } from '../src/server/library.ts'
-import { proxyMedia } from '../src/server/media.ts'
+import { proxyMedia, rewritePlaylist } from '../src/server/media.ts'
 import { readSettings, writeSettings } from '../src/server/settings.ts'
 
 export const name = 'taichi-dsh-media'
@@ -383,6 +383,7 @@ export {
   readStoredRule,
   deleteSource,
   proxyMedia,
+  rewritePlaylist,
   searchCatalog,
   testSources,
   loadDiscoverMap,

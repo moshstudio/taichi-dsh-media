@@ -10,6 +10,7 @@ import {
   loadChapters,
   loadDiscover,
   proxyMedia,
+  rewritePlaylist,
   readLibrary,
   readSettings,
   searchCatalog,
@@ -84,6 +85,18 @@ try {
   await assert.rejects(loadChapters(root, 'web-1', 'https://web.example.com/1'), /浏览器/)
   await assert.rejects(loadChapters(root, 'missing', 'https://example.com/1'), /找不到/)
   await assert.rejects(proxyMedia(root, 'web-1', 'http://127.0.0.1/secret', null), /不能访问/)
+  const rewritten = rewritePlaylist([
+    '#EXTM3U',
+    '#EXT-X-KEY:METHOD=AES-128,URI="key.key"',
+    '#EXTINF:10,',
+    'seg.ts',
+    'https://cdn.example.com/low.m3u8',
+    '/api/taichi-dsh-media/media?sourceId=src-1&url=https%3A%2F%2Fcdn.example.com%2Fkeep.ts'
+  ].join('\n'), 'https://cdn.example.com/vod/index.m3u8', 'src-1')
+  assert.match(rewritten, /URI="\/api\/taichi-dsh-media\/media\?sourceId=src-1&url=https%3A%2F%2Fcdn\.example\.com%2Fvod%2Fkey\.key"/)
+  assert.match(rewritten, /sourceId=src-1&url=https%3A%2F%2Fcdn\.example\.com%2Fvod%2Fseg\.ts/)
+  assert.match(rewritten, /sourceId=src-1&url=https%3A%2F%2Fcdn\.example\.com%2Flow\.m3u8/)
+  assert.match(rewritten, /\/api\/taichi-dsh-media\/media\?sourceId=src-1&url=https%3A%2F%2Fcdn\.example\.com%2Fkeep\.ts/)
 
   await importSources(root, JSON.stringify({
     id: 'plain-page',

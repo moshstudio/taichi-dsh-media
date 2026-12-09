@@ -1,12 +1,12 @@
 import React from 'react'
-import { useActivate, useUnactivate } from 'react-activation'
+import { useUnactivate } from 'react-activation'
 import { api } from '../api.ts'
 import { useLocale } from '../locale-context.tsx'
+import { ArtVideo } from '../player/art-video.tsx'
 import { readMediaProgress, writeMediaProgress } from '../session-cache.ts'
 import type { Chapter, PrimaryView, Shell, Work } from '../types.ts'
-import { FadeIn, Fault, FixedTabs, ScrollTabs, StateView } from '../ui.tsx'
+import { Fault, StateView } from '../ui.tsx'
 import { ReaderChrome, type ReaderPanel } from '../reader/chrome.tsx'
-import { PlaybackRatePanel } from '../reader/panels.tsx'
 import { useNarrowReader } from '../reader/use-narrow.ts'
 
 export function VideoPlayer({
@@ -57,25 +57,22 @@ export function MediaPlayer({
   const narrow = useNarrowReader()
   const chapter = chapters[index]
   const chapterUrl = chapter?.url || ''
-  const media = React.useRef<HTMLVideoElement | null>(null)
   const lineRef = React.useRef(0)
   const timeRef = React.useRef(0)
   const [items, setItems] = React.useState<string[] | null>(null)
   const [line, setLine] = React.useState(0)
+  const [startAt, setStartAt] = React.useState(0)
   const [error, setError] = React.useState<string | null>(null)
+  const [playbackError, setPlaybackError] = React.useState<string | null>(null)
   const [panel, setPanel] = React.useState<ReaderPanel>(null)
-  const aliveRef = React.useRef(true)
   const chapterTitle = chapter?.name || work.name
   lineRef.current = line
 
   const persistProgress = React.useCallback(() => {
     if (!chapterUrl) return
-    const node = media.current
-    const currentTime = node && Number.isFinite(node.currentTime) ? node.currentTime : timeRef.current
-    timeRef.current = currentTime
     writeMediaProgress(work.sourceId, work.url, chapterUrl, {
       line: lineRef.current,
-      currentTime
+      currentTime: timeRef.current
     })
   }, [work.sourceId, work.url, chapterUrl])
 
@@ -83,17 +80,29 @@ export function MediaPlayer({
     if (!chapter) return
     let cancelled = false
     const saved = readMediaProgress(work.sourceId, work.url, chapter.url)
+    const savedLine = saved?.line || 0
+    const savedTime = saved?.currentTime || 0
     setItems(null)
-    setLine(saved?.line || 0)
-    lineRef.current = saved?.line || 0
-    timeRef.current = saved?.currentTime || 0
+    setLine(savedLine)
+    lineRef.current = savedLine
+    timeRef.current = savedTime
+    setStartAt(savedTime)
     setError(null)
+    setPlaybackError(null)
     setPanel(null)
     api<{ items: string[] }>('/content', {
       method: 'POST',
       body: JSON.stringify({ sourceId: work.sourceId, url: chapter.url })
     }).then(body => {
-      if (!cancelled) setItems(body.items || [])
+      if (cancelled) return
+      const nextItems = body.items || []
+      setItems(nextItems)
+      if (savedLine >= nextItems.length) {
+        lineRef.current = 0
+        timeRef.current = 0
+        setLine(0)
+        setStartAt(0)
+      }
     }).catch(err => {
       if (!cancelled) setError(err instanceof Error ? err.message : String(err))
     })
@@ -112,19 +121,11 @@ export function MediaPlayer({
 
   const src = items?.[line] || ''
   React.useEffect(() => {
-    if (media.current) media.current.playbackRate = shell.settings.playbackRate
-  }, [shell.settings.playbackRate, src])
-
-  useActivate(() => {
-    aliveRef.current = true
-    const node = media.current
-    if (node) void node.play().catch(() => {})
-  })
+    setPlaybackError(null)
+  }, [src])
 
   useUnactivate(() => {
-    aliveRef.current = false
     persistProgress()
-    media.current?.pause()
     setPanel(null)
   })
 
@@ -150,70 +151,25 @@ export function MediaPlayer({
     openIndex(next)
   }, [openIndex, index])
 
-  const restoreTime = React.useCallback((node: HTMLMediaElement) => {
-    const target = timeRef.current
-    if (target > 0 && Number.isFinite(node.duration) && node.duration > 0) {
-      node.currentTime = Math.min(target, Math.max(0, node.duration - 0.25))
-    }
-    node.playbackRate = shell.settings.playbackRate
-    if (aliveRef.current) {
-      void node.play().catch(() => {})
-    } else {
-      node.pause()
-    }
-  }, [shell.settings.playbackRate])
+  const selectLine = React.useCallback((next: number) => {
+    if (next === lineRef.current) return
+    persistProgress()
+    timeRef.current = 0
+    setStartAt(0)
+    setLine(next)
+  }, [persistProgress])
 
-  const lineOptions = (items || []).map((_, itemIndex) => ({
-    value: String(itemIndex),
-    label: t('mediaLine', { index: itemIndex + 1 })
-  }))
-  const lines = items && items.length > 1 ? (
-    items.length <= 5 ? (
-      <FixedTabs
-        id="tdm-media-line"
-        label={t('mediaLines')}
-        size="sm"
-        value={String(line)}
-        options={lineOptions}
-        onChange={value => {
-          persistProgress()
-          timeRef.current = 0
-          setLine(Number(value))
-        }}
-      />
-    ) : (
-      <ScrollTabs
-        id="tdm-media-line-tabs"
-        label={t('mediaLines')}
-        value={String(line)}
-        options={lineOptions}
-        onChange={value => {
-          persistProgress()
-          timeRef.current = 0
-          setLine(Number(value))
-        }}
-      />
-    )
-  ) : null
+  const lineOptions = React.useMemo(
+    () => (items || []).map((_, itemIndex) => ({
+      value: String(itemIndex),
+      label: t('mediaLine', { index: itemIndex + 1 })
+    })),
+    [items, t]
+  )
   const togglePanel = React.useCallback((name: Exclude<ReaderPanel, null>) => {
     setPanel(current => current === name ? null : name)
   }, [])
-  const stage = src ? (
-    <FadeIn>
-      <div className="tdm-media-stage">
-        <video
-          key={src}
-          ref={node => { media.current = node }}
-          src={src}
-          controls
-          autoPlay
-          onTimeUpdate={event => { timeRef.current = event.currentTarget.currentTime }}
-          onPause={() => { persistProgress() }}
-          onLoadedMetadata={event => { restoreTime(event.currentTarget) }}
-        />
-      </div>
-    </FadeIn>
-  ) : null
+  const lang = t('mediaLines') === 'Streams' ? 'en' : 'zh-cn'
 
   return (
     <article
@@ -230,25 +186,58 @@ export function MediaPlayer({
         prevLabel={prevLabel}
         nextLabel={nextLabel}
         tocLabel={t('catalogToc')}
-        settingsLabel={t('mediaSettings')}
-        settingsTitle={t('mediaSettingsTitle')}
-        settingsCloseLabel={t('mediaSettingsClose')}
-        settingsContent={<PlaybackRatePanel shell={shell} />}
+        arrowKeys={false}
         panel={panel}
         onBack={() => shell.back()}
         onPrev={() => shift(-1)}
         onNext={() => shift(1)}
         onToggleToc={() => togglePanel('toc')}
-        onToggleSettings={() => togglePanel('settings')}
         onClosePanel={() => setPanel(null)}
         onJump={jumpTo}
       />
-      <div className="tdm-or-page tdm-or-page--flush">
-        {error ? <Fault>{error}</Fault> : null}
-        {items === null && !error ? <StateView tone="loading" label={t('mediaLoading')} /> : null}
-        {items && items.length === 0 ? <StateView tone="empty" label={t('mediaEmpty')} /> : null}
-        {stage}
-        {lines ? <div className="tdm-player-tools">{lines}</div> : null}
+      <div className="tdm-or-page tdm-or-page--theater">
+        {error ? (
+          <div className="tdm-theater-status tdm-theater-status--center">
+            <Fault>{error}</Fault>
+          </div>
+        ) : null}
+        {items === null && !error ? (
+          <div className="tdm-theater-status tdm-theater-status--center">
+            <StateView tone="loading" label={t('mediaLoading')} />
+          </div>
+        ) : null}
+        {items && items.length === 0 ? (
+          <div className="tdm-theater-status tdm-theater-status--center">
+            <StateView tone="empty" label={t('mediaEmpty')} />
+          </div>
+        ) : null}
+        {src ? (
+          <>
+            <ArtVideo
+              key={chapterUrl}
+              url={src}
+              playbackRate={shell.settings.playbackRate}
+              initialTime={startAt}
+              lines={lineOptions}
+              line={line}
+              linesLabel={t('mediaLines')}
+              lang={lang}
+              onTime={time => { timeRef.current = time }}
+              onPause={persistProgress}
+              onRate={rate => {
+                if (Math.abs(rate - shell.settings.playbackRate) < 0.01) return
+                void shell.updateSettings({ playbackRate: rate })
+              }}
+              onLine={selectLine}
+              onError={message => setPlaybackError(message || t('mediaPlaybackFailed'))}
+            />
+            {playbackError ? (
+              <div className="tdm-theater-status">
+                <Fault>{playbackError}</Fault>
+              </div>
+            ) : null}
+          </>
+        ) : null}
       </div>
     </article>
   )
