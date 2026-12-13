@@ -4,6 +4,7 @@ import {
   IconArchiveOutlineRegular,
   IconChevronLeftOutlineRegular,
   IconChevronRightOutlineRegular,
+  IconDragHandleOutlineRegular,
   IconLoadingOutlineRegular,
   IconPlayOutlineRegular,
   IconSearchOutlineRegular,
@@ -384,6 +385,47 @@ export function IconButton({
   )
 }
 
+/**
+ * Hold-to-drag grip for list reordering.
+ * Uses DeepSeek's {@link IconDragHandleOutlineRegular}; pair with
+ * `useRowDragPreview` on the row for the official drag snapshot.
+ */
+export function DragHandle({
+  label,
+  title,
+  description,
+  disabled,
+  onDragStart,
+  onDragEnd,
+  onKeyDown
+}: {
+  label: string
+  title?: string
+  description?: string
+  disabled?: boolean
+  onDragStart: (event: React.DragEvent<HTMLButtonElement>) => void
+  onDragEnd: () => void
+  onKeyDown?: (event: React.KeyboardEvent<HTMLButtonElement>) => void
+}) {
+  return (
+    <button
+      type="button"
+      className="tdm-drag-handle"
+      draggable={!disabled}
+      disabled={disabled}
+      title={title || label}
+      aria-label={label}
+      aria-description={description}
+      aria-keyshortcuts="ArrowUp ArrowDown"
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
+      onKeyDown={onKeyDown}
+    >
+      <IconDragHandleOutlineRegular size={14} />
+    </button>
+  )
+}
+
 export function ChapterNav({
   index,
   total,
@@ -423,6 +465,20 @@ export function ChapterNav({
   )
 }
 
+function FavoriteStar({ filled }: { filled: boolean }) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        d="M12 3.2 14.7 8.7l6 .9-4.4 4.2 1 6-5.3-2.8L6.7 19.8l1-6L3.3 9.6l6-.9L12 3.2z"
+        fill={filled ? 'currentColor' : 'none'}
+        stroke="currentColor"
+        strokeWidth={filled ? 0 : 1.7}
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
 export function FavoriteButton({
   active,
   busy,
@@ -440,7 +496,7 @@ export function FavoriteButton({
       label={label}
       busy={busy}
       pressed={active}
-      icon={<IconArchiveOutlineRegular size={14} />}
+      icon={<FavoriteStar filled={active} />}
       onClick={onClick}
     />
   )

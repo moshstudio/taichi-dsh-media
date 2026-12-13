@@ -9,6 +9,7 @@ export type ReaderPanel = 'toc' | 'settings' | null
 
 export function ReaderChrome({
   title,
+  subtitle,
   chapters,
   index,
   kind,
@@ -20,7 +21,11 @@ export function ReaderChrome({
   settingsCloseLabel,
   settingsContent,
   arrowKeys = true,
+  showChapterNav = true,
+  showTocTool = true,
+  embedPanel = true,
   panel,
+  trailing,
   onBack,
   onPrev,
   onNext,
@@ -30,11 +35,13 @@ export function ReaderChrome({
   onJump
 }: {
   title: string
+  /** Optional secondary line under the chapter title (e.g. work name on video). */
+  subtitle?: string
   chapters: Chapter[]
   index: number
   kind: MediaKind
-  prevLabel: string
-  nextLabel: string
+  prevLabel?: string
+  nextLabel?: string
   /** Defaults to novel「章节」; other kinds should pass a catalog label. */
   tocLabel?: string
   settingsLabel?: string
@@ -44,7 +51,15 @@ export function ReaderChrome({
   settingsContent?: React.ReactNode
   /** When false, left/right stay with the focused player instead of changing chapter. */
   arrowKeys?: boolean
+  /** Previous / next chapter tools in the top bar. */
+  showChapterNav?: boolean
+  /** Contents tool in the top bar. */
+  showTocTool?: boolean
+  /** When false, parent owns the panel chrome (e.g. theater side rail). */
+  embedPanel?: boolean
   panel: ReaderPanel
+  /** Extra controls at the end of the top bar, after chapter tools. */
+  trailing?: React.ReactNode
   onBack: () => void
   onPrev: () => void
   onNext: () => void
@@ -61,6 +76,8 @@ export function ReaderChrome({
   const settingsButtonLabel = settingsLabel || t('novelSettings')
   const settingsHeading = settingsTitle || settingsButtonLabel
   const settingsClose = settingsCloseLabel || t('novelSettingsClose')
+  const showNav = showChapterNav && Boolean(prevLabel && nextLabel)
+  const hasBarTools = showNav || showTocTool || canSettings || Boolean(trailing)
 
   React.useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -71,7 +88,7 @@ export function ReaderChrome({
         onClosePanel()
         return
       }
-      if (!arrowKeys) return
+      if (!arrowKeys || !showChapterNav) return
       if (event.key === 'ArrowLeft') {
         event.preventDefault()
         onPrev()
@@ -82,7 +99,7 @@ export function ReaderChrome({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [panel, arrowKeys, onClosePanel, onPrev, onNext])
+  }, [panel, arrowKeys, showChapterNav, onClosePanel, onPrev, onNext])
 
   return (
     <>
@@ -94,46 +111,62 @@ export function ReaderChrome({
             icon={<IconChevronLeftOutlineRegular size={14} />}
             onClick={onBack}
           />
-          <p className="tdm-kr-bar__chapter" title={title}>{title}</p>
+          {subtitle ? (
+            <div className="tdm-kr-titles">
+              <p className="tdm-kr-titles__book" title={subtitle}>{subtitle}</p>
+              <p className="tdm-kr-titles__chapter" title={title}>{title}</p>
+            </div>
+          ) : (
+            <p className="tdm-kr-bar__chapter" title={title}>{title}</p>
+          )}
         </div>
-        <div className="tdm-kr-bar__nav">
-          <button
-            type="button"
-            className="tdm-kr-tool"
-            disabled={index <= 0}
-            onClick={onPrev}
-          >
-            {prevLabel}
-          </button>
-          <button
-            type="button"
-            className="tdm-kr-tool"
-            disabled={index >= chapters.length - 1}
-            onClick={onNext}
-          >
-            {nextLabel}
-          </button>
-          <button
-            type="button"
-            className="tdm-kr-tool"
-            aria-pressed={tocOpen}
-            onClick={onToggleToc}
-          >
-            {chaptersLabel}
-          </button>
-          {canSettings ? (
-            <button
-              type="button"
-              className="tdm-kr-tool"
-              aria-pressed={settingsOpen}
-              onClick={onToggleSettings}
-            >
-              {settingsButtonLabel}
-            </button>
-          ) : null}
-        </div>
+        {hasBarTools ? (
+          <div className="tdm-kr-bar__nav">
+            {showNav ? (
+              <>
+                <button
+                  type="button"
+                  className="tdm-kr-tool"
+                  disabled={index <= 0}
+                  onClick={onPrev}
+                >
+                  {prevLabel}
+                </button>
+                <button
+                  type="button"
+                  className="tdm-kr-tool"
+                  disabled={index >= chapters.length - 1}
+                  onClick={onNext}
+                >
+                  {nextLabel}
+                </button>
+              </>
+            ) : null}
+            {showTocTool ? (
+              <button
+                type="button"
+                className="tdm-kr-tool"
+                aria-pressed={tocOpen}
+                onClick={onToggleToc}
+              >
+                {chaptersLabel}
+              </button>
+            ) : null}
+            {canSettings ? (
+              <button
+                type="button"
+                className="tdm-kr-tool"
+                aria-pressed={settingsOpen}
+                onClick={onToggleSettings}
+              >
+                {settingsButtonLabel}
+              </button>
+            ) : null}
+            {trailing}
+          </div>
+        ) : null}
       </header>
-      {panel && (tocOpen || settingsOpen) ? (
+      {embedPanel && panel && (tocOpen || settingsOpen) ? (
         <>
           <button
             type="button"

@@ -21,7 +21,7 @@ function registerMediaAgentSkill(ctx) {
 }
 
 // src/server/catalog.ts
-import { createRuleManager } from "@any-reader/core";
+import { createRuleManager as createRuleManager2 } from "@any-reader/core";
 
 // src/server/import-rule.ts
 import { randomUUID } from "node:crypto";
@@ -304,7 +304,13 @@ async function dropSourceEntries(root, sourceId) {
 `, "utf8");
   return library;
 }
-async function updateLibrary(root, action, payload) {
+var libraryQueue = Promise.resolve();
+function updateLibrary(root, action, payload) {
+  const run = libraryQueue.then(() => writeLibraryUpdate(root, action, payload));
+  libraryQueue = run.then(() => void 0, () => void 0);
+  return run;
+}
+async function writeLibraryUpdate(root, action, payload) {
   const library = await readLibrary(root);
   if (action === "clear-history") {
     library.history = [];
@@ -382,6 +388,57 @@ function isEntry(value) {
   return typeof entry.sourceId === "string" && typeof entry.url === "string" && typeof entry.name === "string" && isMediaKind(entry.kind);
 }
 
+// src/source-order.ts
+function moveVisibleId(ids, fromId, targetId, edge) {
+  if (fromId === targetId) return [...ids];
+  const from = ids.indexOf(fromId);
+  const target = ids.indexOf(targetId);
+  if (from < 0 || target < 0) return [...ids];
+  const next = ids.slice();
+  next.splice(from, 1);
+  let insert = next.indexOf(targetId);
+  if (insert < 0) return [...ids];
+  if (edge === "after") insert += 1;
+  next.splice(insert, 0, fromId);
+  return next;
+}
+function nudgeVisibleId(ids, id, delta) {
+  const index = ids.indexOf(id);
+  if (index < 0) return [...ids];
+  const target = index + delta;
+  if (target < 0 || target >= ids.length) return [...ids];
+  const next = ids.slice();
+  const [item] = next.splice(index, 1);
+  if (item === void 0) return [...ids];
+  next.splice(target, 0, item);
+  return next;
+}
+function applySourceOrder(items, orderedIds) {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const queue = [...new Set(orderedIds.filter((id) => byId.has(id)))];
+  if (queue.length === 0) return [...items];
+  const inSubset = new Set(queue);
+  const next = [];
+  let cursor = 0;
+  for (const item of items) {
+    if (!inSubset.has(item.id)) {
+      next.push(item);
+      continue;
+    }
+    const id = queue[cursor++];
+    const replacement = id === void 0 ? void 0 : byId.get(id);
+    if (replacement) next.push(replacement);
+  }
+  return next;
+}
+function sameIdOrder(left, right) {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index]?.id !== right[index]?.id) return false;
+  }
+  return true;
+}
+
 // src/server/sources.ts
 var SOURCES_FILE = "sources.json";
 async function listSources(root) {
@@ -440,13 +497,13 @@ async function importSources(root, text, options) {
   const saved = [];
   const writtenNew = [];
   try {
-    for (const prepared of ready) {
-      const previous = enabledById.get(prepared.id);
-      const enabled = previous ?? !prepared.browserRequired;
-      const summary = summaryFrom(prepared, enabled);
-      const isNew = !existingIds.has(prepared.id);
-      await writeRule(root, prepared.id, prepared.rule);
-      if (isNew) writtenNew.push(prepared.id);
+    for (const prepared2 of ready) {
+      const previous = enabledById.get(prepared2.id);
+      const enabled = previous ?? !prepared2.browserRequired;
+      const summary = summaryFrom(prepared2, enabled);
+      const isNew = !existingIds.has(prepared2.id);
+      await writeRule(root, prepared2.id, prepared2.rule);
+      if (isNew) writtenNew.push(prepared2.id);
       saved.push(summary);
     }
     const savedIds = new Set(saved.map((source) => source.id));
@@ -547,6 +604,19 @@ async function exportRules(root, ids) {
   if (rules.length === 0) throw new ImportError("\u627E\u4E0D\u5230\u8FD9\u4E2A\u6E90\u3002", 404, "SOURCE_NOT_FOUND");
   return rules;
 }
+async function reorderSources(root, ids) {
+  const ordered = sourceIds(ids);
+  if (ordered.length === 0) throw new ImportError("\u8BF7\u6307\u5B9A\u8981\u8C03\u6574\u987A\u5E8F\u7684\u6E90\u3002", 400, "BAD_ORDER");
+  const sources = await listSources(root);
+  const known = new Set(sources.map((source) => source.id));
+  for (const id of ordered) {
+    if (!known.has(id)) throw new ImportError("\u627E\u4E0D\u5230\u8FD9\u4E2A\u6E90\u3002", 404, "SOURCE_NOT_FOUND");
+  }
+  const next = applySourceOrder(sources, ordered);
+  if (sameIdOrder(sources, next)) return sources;
+  await saveSources(root, next);
+  return next;
+}
 async function ensureDataRoot(root) {
   await mkdir2(join2(root, "rules"), { recursive: true });
 }
@@ -607,16 +677,16 @@ async function writeRule(root, id, rule) {
   await writeFile2(file, `${JSON.stringify(rule, null, 2)}
 `, "utf8");
 }
-function summaryFrom(prepared, enabled) {
+function summaryFrom(prepared2, enabled) {
   return {
-    id: prepared.id,
-    name: prepared.rule.name || "\u672A\u547D\u540D\u6E90",
-    kind: prepared.kind,
+    id: prepared2.id,
+    name: prepared2.rule.name || "\u672A\u547D\u540D\u6E90",
+    kind: prepared2.kind,
     enabled,
-    host: prepared.rule.host || "",
-    author: prepared.rule.author || "",
-    hasScript: prepared.hasScript,
-    browserRequired: prepared.browserRequired
+    host: prepared2.rule.host || "",
+    author: prepared2.rule.author || "",
+    hasScript: prepared2.hasScript,
+    browserRequired: prepared2.browserRequired
   };
 }
 function dedupeReady(rules) {
@@ -641,14 +711,19 @@ function exposeImage(sourceId, host, url) {
   if (!/^https?:\/\//i.test(absolute)) return absolute;
   return mediaPath(sourceId, absolute);
 }
+var URI_ATTR = /URI="([^"]*)"/gi;
+function rewritePlaylist(text, playlistUrl, sourceId) {
+  return text.split(/\r?\n/).map((line) => rewritePlaylistLine(line, playlistUrl, sourceId)).join("\n");
+}
 async function proxyMedia(root, sourceId, target, range) {
   if (!sourceId || !target) throw new ImportError("\u7F3A\u5C11\u5A92\u4F53\u5730\u5740\u3002");
   const { summary, rule } = await readStoredRule(root, sourceId);
   if (!summary.enabled) throw new ImportError("\u8FD9\u4E2A\u6E90\u5DF2\u505C\u7528\u3002");
-  const headers = headersFromRule(rule, summary.host);
-  if (range) headers.range = range;
+  const baseHeaders = headersFromRule(rule, summary.host);
   let current = await publicUrl(target);
   for (let hop = 0; hop < HOP_LIMIT; hop += 1) {
+    const headers = { ...baseHeaders };
+    if (range && !isPlaylistUrl(current.href)) headers.range = range;
     const response = await fetch(current, { headers, redirect: "manual" });
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get("location");
@@ -656,15 +731,171 @@ async function proxyMedia(root, sourceId, target, range) {
       current = await publicUrl(new URL(location, current).href);
       continue;
     }
-    const outbound = new Headers();
-    for (const name2 of ["content-type", "content-length", "content-range", "accept-ranges"]) {
-      const value = response.headers.get(name2);
-      if (value) outbound.set(name2, value);
+    if (await shouldRewritePlaylist(current.href, response)) {
+      if (response.status === 206) {
+        await response.body?.cancel();
+        const again = await fetch(current, { headers: { ...baseHeaders }, redirect: "manual" });
+        if (again.status >= 300 && again.status < 400) {
+          const location = again.headers.get("location");
+          if (!location) throw new ImportError("\u5A92\u4F53\u5730\u5740\u8DF3\u8F6C\u65E0\u6548\u3002");
+          current = await publicUrl(new URL(location, current).href);
+          continue;
+        }
+        return playlistResponse(again, current.href, sourceId);
+      }
+      return playlistResponse(response, current.href, sourceId);
     }
-    outbound.set("cache-control", "private, max-age=300");
-    return new Response(response.body, { status: response.status, headers: outbound });
+    return mediaResponse(response, range);
   }
   throw new ImportError("\u5A92\u4F53\u5730\u5740\u8DF3\u8F6C\u8FC7\u591A\u3002");
+}
+function rewritePlaylistLine(line, playlistUrl, sourceId) {
+  const trimmed = line.trim();
+  if (!trimmed) return line;
+  if (trimmed.startsWith("#")) {
+    if (!/URI="/i.test(trimmed)) return line;
+    return line.replace(URI_ATTR, (full, uri) => {
+      const next = proxyPlaylistUri(uri, playlistUrl, sourceId);
+      return next ? `URI="${next}"` : full;
+    });
+  }
+  return proxyPlaylistUri(trimmed, playlistUrl, sourceId) || line;
+}
+function proxyPlaylistUri(raw, playlistUrl, sourceId) {
+  const value = raw.trim();
+  if (!value || /^(data:|blob:)/i.test(value)) return "";
+  if (isMediaProxy(value)) return value;
+  let absolute = "";
+  try {
+    absolute = new URL(value, playlistUrl).href;
+  } catch {
+    return "";
+  }
+  if (!/^https?:\/\//i.test(absolute) || isMediaProxy(absolute)) return absolute;
+  return mediaPath(sourceId, absolute);
+}
+function isMediaProxy(url) {
+  if (url.startsWith("/api/taichi-dsh-media/media?")) return true;
+  try {
+    return new URL(url, "http://local.invalid").pathname === "/api/taichi-dsh-media/media";
+  } catch {
+    return false;
+  }
+}
+function isPlaylistUrl(url) {
+  return /\.m3u8(?:$|[?#])/i.test(url);
+}
+function isPlaylistType(type) {
+  return /mpegurl/i.test(type);
+}
+async function shouldRewritePlaylist(url, response) {
+  const type = response.headers.get("content-type") || "";
+  if (isPlaylistUrl(url) || isPlaylistType(type)) return true;
+  if (!response.ok || !response.body) return false;
+  if (type && !/^text\/plain\b/i.test(type)) return false;
+  const lengthHeader = response.headers.get("content-length");
+  if (!lengthHeader) return false;
+  const length = Number(lengthHeader);
+  if (!Number.isFinite(length) || length <= 0 || length > 1e6) return false;
+  const head = await response.clone().text();
+  return head.trimStart().startsWith("#EXTM3U");
+}
+function mediaResponse(response, range) {
+  const outbound = new Headers();
+  for (const name2 of ["content-type", "content-length", "content-range", "accept-ranges"]) {
+    const value = response.headers.get(name2);
+    if (value) outbound.set(name2, value);
+  }
+  outbound.set("cache-control", "private, no-store");
+  outbound.set("vary", "Range");
+  const lengthHeader = response.headers.get("content-length");
+  const total = lengthHeader == null || lengthHeader === "" ? Number.NaN : Number(lengthHeader);
+  const canSlice = range && response.status === 200 && Number.isFinite(total) && total > 0 && response.body;
+  if (canSlice) {
+    const span = parseByteRange(range, total);
+    if (span === "invalid") {
+      outbound.set("content-range", `bytes */${total}`);
+      outbound.delete("content-length");
+      outbound.set("accept-ranges", "bytes");
+      return new Response(null, { status: 416, headers: outbound });
+    }
+    if (span) {
+      const length = span.end - span.start + 1;
+      outbound.set("content-range", `bytes ${span.start}-${span.end}/${total}`);
+      outbound.set("content-length", String(length));
+      outbound.set("accept-ranges", "bytes");
+      return new Response(sliceBody(response.body, span.start, length), { status: 206, headers: outbound });
+    }
+  }
+  if (response.status === 206 || Number.isFinite(total) && total > 0 || outbound.has("content-range")) {
+    if (!outbound.has("accept-ranges")) outbound.set("accept-ranges", "bytes");
+  } else {
+    outbound.delete("accept-ranges");
+  }
+  return new Response(response.body, { status: response.status, headers: outbound });
+}
+function parseByteRange(header, size) {
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(header.trim());
+  if (!match || !match[1] && !match[2]) return null;
+  const sizeEnd = Math.max(0, size - 1);
+  let start = match[1] ? Number(match[1]) : Number.NaN;
+  let end = match[2] ? Number(match[2]) : Number.NaN;
+  if (!Number.isFinite(start)) {
+    if (!Number.isFinite(end) || end <= 0) return "invalid";
+    start = Math.max(0, size - end);
+    end = sizeEnd;
+  } else if (!Number.isFinite(end) || end > sizeEnd) {
+    end = sizeEnd;
+  }
+  if (start > sizeEnd || end < start) return "invalid";
+  return { start, end };
+}
+function sliceBody(body, start, length) {
+  const reader = body.getReader();
+  let skipped = 0;
+  let sent = 0;
+  return new ReadableStream({
+    async pull(controller) {
+      while (sent < length) {
+        const { done, value } = await reader.read();
+        if (done || !value) {
+          controller.close();
+          return;
+        }
+        let chunk = value;
+        if (skipped < start) {
+          const need = start - skipped;
+          if (chunk.byteLength <= need) {
+            skipped += chunk.byteLength;
+            continue;
+          }
+          chunk = chunk.subarray(need);
+          skipped = start;
+        }
+        const remain = length - sent;
+        if (chunk.byteLength > remain) chunk = chunk.subarray(0, remain);
+        sent += chunk.byteLength;
+        controller.enqueue(chunk);
+        if (sent >= length) {
+          controller.close();
+          await reader.cancel();
+          return;
+        }
+      }
+    },
+    cancel() {
+      return reader.cancel();
+    }
+  });
+}
+function playlistResponse(response, playlistUrl, sourceId) {
+  return response.text().then((text) => {
+    const outbound = new Headers();
+    outbound.set("content-type", "application/vnd.apple.mpegurl; charset=utf-8");
+    outbound.set("cache-control", "private, max-age=60");
+    const status = response.status >= 400 ? response.status : 200;
+    return new Response(rewritePlaylist(text, playlistUrl, sourceId), { status, headers: outbound });
+  });
 }
 function absoluteUrl(value, host) {
   if (!value) return "";
@@ -748,9 +979,119 @@ function headerValue(headers, name2) {
   return "";
 }
 
+// src/server/rule-runtime.ts
+import { createRequire } from "node:module";
+import { dirname, join as join3 } from "node:path";
+import { createRuleManager } from "@any-reader/core";
+var ANY_READER_TIMEOUT_MS = 6e3;
+var RULE_HTTP_TIMEOUT_MS = 1e4;
+var prepared = false;
+function prepareRuleRuntime() {
+  if (prepared) return;
+  prepared = true;
+  relaxAnyReaderTimeout();
+  const probe = createRuleManager({
+    id: "tdm-rule-runtime",
+    name: "tdm-rule-runtime",
+    host: "https://example.com"
+  });
+  const engine = probe.analyzerManager?.JSEngine;
+  if (!engine || engine.__tdmPatched || typeof engine.init !== "function" || typeof engine.setEnvironment !== "function") return;
+  const nativeInit = engine.init;
+  const nativeSet = engine.setEnvironment;
+  engine.init = function init() {
+    nativeInit.call(engine);
+    arm(engine.VMCtx);
+  };
+  engine.setEnvironment = function setEnvironment(env) {
+    nativeSet.call(engine, env);
+    if (env && Object.prototype.hasOwnProperty.call(env, "rule")) {
+      nativeInit.call(engine);
+      arm(engine.VMCtx);
+    }
+  };
+  engine.__tdmPatched = true;
+}
+function arm(ctx) {
+  if (!ctx) return;
+  ctx.AbortSignal = AbortSignal;
+  guardHttp(ctx);
+}
+function guardHttp(ctx) {
+  const raw = asHttp(ctx.http);
+  if (!raw || raw.__tdmGuarded) return;
+  const guarded = guardFunction(raw);
+  const get = asHttp(raw.get);
+  guarded.get = get ? guardFunction(get) : guarded;
+  guarded.__tdmGuarded = true;
+  ctx.http = guarded;
+  const internal = asHttp(ctx.__http__);
+  if (internal && !internal.__tdmGuarded) {
+    const wrapped = guardFunction(internal);
+    wrapped.__tdmGuarded = true;
+    ctx.__http__ = wrapped;
+  }
+}
+function asHttp(value) {
+  return typeof value === "function" ? value : null;
+}
+function guardFunction(fn) {
+  const guarded = function guardedHttp(...args) {
+    try {
+      return hold(fn.apply(this, args));
+    } catch (error) {
+      return hold(Promise.reject(error));
+    }
+  };
+  return guarded;
+}
+function hold(pending) {
+  if (pending && typeof pending.then === "function") {
+    ;
+    pending.then(() => {
+    }, () => {
+    });
+  }
+  return pending;
+}
+function relaxAnyReaderTimeout() {
+  let requireFromCore;
+  try {
+    requireFromCore = createRequire(createRequire(import.meta.url).resolve("@any-reader/core"));
+  } catch {
+    return;
+  }
+  const copies = [];
+  try {
+    const pkgPath = requireFromCore.resolve("axios/package.json");
+    const loaded = requireFromCore(join3(dirname(pkgPath), "index.js"));
+    copies.push(loaded);
+    if (loaded?.default) copies.push(loaded.default);
+  } catch {
+  }
+  try {
+    copies.push(requireFromCore("axios"));
+  } catch {
+  }
+  for (const axios of copies) patchAxiosTimeout(axios);
+}
+function patchAxiosTimeout(axios) {
+  const proto = axios?.Axios?.prototype;
+  if (!proto || proto.__tdmTimeout || typeof proto._request !== "function") return;
+  const original = proto._request;
+  proto._request = function request(configOrUrl, config) {
+    const defaults = this?.defaults;
+    if (defaults && defaults.timeout === ANY_READER_TIMEOUT_MS) defaults.timeout = RULE_HTTP_TIMEOUT_MS;
+    const direct = typeof configOrUrl === "string" ? config : configOrUrl;
+    if (direct && direct.timeout === ANY_READER_TIMEOUT_MS) direct.timeout = RULE_HTTP_TIMEOUT_MS;
+    return original.call(this, configOrUrl, config);
+  };
+  proto.__tdmTimeout = true;
+}
+
 // src/server/settings.ts
 import { mkdir as mkdir3, readFile as readFile3, writeFile as writeFile3 } from "node:fs/promises";
-import { join as join3 } from "node:path";
+import { join as join4 } from "node:path";
 var FILE2 = "settings.json";
 var RATES = [0.75, 1, 1.25, 1.5, 2];
 var FONTS = ["small", "medium", "large"];
@@ -770,7 +1111,7 @@ var DEFAULT_SETTINGS = {
 async function readSettings(root) {
   await mkdir3(root, { recursive: true });
   try {
-    const raw = await readFile3(join3(root, FILE2), "utf8");
+    const raw = await readFile3(join4(root, FILE2), "utf8");
     return sanitize(JSON.parse(raw));
   } catch (error) {
     if (error.code === "ENOENT") return { ...DEFAULT_SETTINGS };
@@ -782,7 +1123,7 @@ async function writeSettings(root, patch) {
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new ImportError("\u8BBE\u7F6E\u683C\u5F0F\u4E0D\u6B63\u786E\u3002");
   const current = await readSettings(root);
   const next = sanitize({ ...current, ...patch });
-  await writeFile3(join3(root, FILE2), `${JSON.stringify(next, null, 2)}
+  await writeFile3(join4(root, FILE2), `${JSON.stringify(next, null, 2)}
 `, "utf8");
   return next;
 }
@@ -1096,12 +1437,16 @@ async function loadChapters(root, sourceId, url, pageValue) {
   const canPage = usesPageToken(opened.rule.chapterUrl);
   if (page > 1 && !canPage) return { chapters: [], page, hasMore: false };
   const list = await withTimeout(opened.manager.getChapter(target, page));
-  const chapters = asList(list).map((item) => ({
-    url: absoluteUrl(textOf(item.url), opened.summary.host),
-    name: textOf(item.name) || "\u672A\u547D\u540D",
-    cover: exposeImage(opened.summary.id, opened.summary.host, textOf(item.cover)),
-    time: textOf(item.time)
-  })).filter((item) => item.url);
+  const chapters = asList(list).map((item) => {
+    const road = textOf(item.road);
+    return {
+      url: absoluteUrl(textOf(item.url), opened.summary.host),
+      name: textOf(item.name) || "\u672A\u547D\u540D",
+      cover: exposeImage(opened.summary.id, opened.summary.host, textOf(item.cover)),
+      time: textOf(item.time),
+      ...road ? { road } : {}
+    };
+  }).filter((item) => item.url);
   return { chapters, page, hasMore: canPage && chapters.length > 0 };
 }
 async function loadContent(root, sourceId, url) {
@@ -1121,12 +1466,16 @@ async function openReady(root, sourceId) {
   if (!summary.enabled) throw new ImportError("\u8FD9\u4E2A\u6E90\u5DF2\u505C\u7528\u3002");
   if (summary.browserRequired) throw new ImportError("\u5F53\u524D\u4E0D\u652F\u6301\uFF1A\u8FD9\u6761\u89C4\u5219\u9700\u8981\u6D4F\u89C8\u5668\u6E32\u67D3\u3002");
   const rule = alignDiscoverRule(stored);
-  return { summary, rule, manager: createRuleManager(rule) };
+  return { summary, rule, manager: openRule(rule) };
 }
 async function openManager(root, source) {
   const { rule: stored } = await readStoredRule(root, source.id);
   const rule = alignDiscoverRule(stored);
-  return { summary: source, rule, manager: createRuleManager(rule) };
+  return { summary: source, rule, manager: openRule(rule) };
+}
+function openRule(rule) {
+  prepareRuleRuntime();
+  return createRuleManager2(rule);
 }
 function alignDiscoverRule(rule) {
   const discoverUrl = textOf(rule.discoverUrl);
@@ -1654,6 +2003,19 @@ function registerMediaRoutes(ctx, config) {
     }
   });
   ctx.connection.fetch.register({
+    path: "/api/taichi-dsh-media/sources/order",
+    methods: ["POST"],
+    requestBody: "buffered",
+    async fetch(request) {
+      try {
+        const body = await readJson(request);
+        return json({ sources: await reorderSources(config.root, body.ids) });
+      } catch (error) {
+        return fail(ctx, error, "\u65E0\u6CD5\u8C03\u6574\u6E90\u987A\u5E8F\u3002", "ORDER_FAILED");
+      }
+    }
+  });
+  ctx.connection.fetch.register({
     path: "/api/taichi-dsh-media/sources/test",
     methods: ["POST"],
     requestBody: "buffered",
@@ -1820,6 +2182,7 @@ export {
   TAICHI_MEDIA_SKILL_DESCRIPTION,
   TAICHI_MEDIA_SKILL_NAME,
   apply,
+  applySourceOrder,
   batchSources,
   buildMediaImportToolResult,
   deleteSource,
@@ -1830,16 +2193,22 @@ export {
   loadContent,
   loadDiscover,
   loadDiscoverMap,
+  moveVisibleId,
   name,
+  nudgeVisibleId,
+  prepareRuleRuntime,
   proxyMedia,
   readLibrary,
   readSettings,
   readStoredRule,
   registerMediaAgentSkill,
   registerMediaAgentTools,
+  reorderSources,
+  rewritePlaylist,
   runMediaGetSourceTool,
   runMediaImportTool,
   runMediaListSourcesTool,
+  sameIdOrder,
   searchCatalog,
   setSourceEnabled,
   setSourceKind,

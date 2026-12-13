@@ -77,6 +77,26 @@ export function readMediaProgress(sourceId: string, workUrl: string, chapterUrl:
   return mediaProgress.get(chapterKey(sourceId, workUrl, chapterUrl)) || null
 }
 
+type FavoriteListener = (sourceId: string, url: string, favorite: boolean) => void
+
+const favoriteListeners = new Set<FavoriteListener>()
+
+export function subscribeFavorite(listener: FavoriteListener): () => void {
+  favoriteListeners.add(listener)
+  return () => { favoriteListeners.delete(listener) }
+}
+
+/** Tell open catalog and player views, and any cached catalog snapshot, that a favorite changed. */
+export function publishFavorite(sourceId: string, url: string, favorite: boolean, notify = true): void {
+  const key = workKey(sourceId, url)
+  const current = catalogs.get(key)
+  if (current && current.favorite !== favorite) {
+    catalogs.set(key, { ...current, favorite })
+  }
+  if (!notify) return
+  favoriteListeners.forEach(listener => listener(sourceId, url, favorite))
+}
+
 export function writeMediaProgress(sourceId: string, workUrl: string, chapterUrl: string, progress: MediaProgress): void {
   if (progress.line <= 0 && progress.currentTime <= 0) {
     mediaProgress.delete(chapterKey(sourceId, workUrl, chapterUrl))

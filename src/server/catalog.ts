@@ -2,6 +2,7 @@ import { createRuleManager, type RuleManager } from '@any-reader/core'
 import type { Rule } from '@any-reader/rule-utils'
 import { ImportError, isMediaKind, type MediaKind } from './import-rule.ts'
 import { absoluteUrl, exposeImage } from './media.ts'
+import { prepareRuleRuntime } from './rule-runtime.ts'
 import { listSources, readStoredRule, type SourceSummary } from './sources.ts'
 import { readSettings } from './settings.ts'
 
@@ -41,6 +42,7 @@ export interface ChapterRow {
   name: string
   cover: string
   time: string
+  road?: string
 }
 
 export type SourceTestStatus = 'ok' | 'fail' | 'skip'
@@ -368,12 +370,16 @@ export async function loadChapters(root: string, sourceId: unknown, url: unknown
   const canPage = usesPageToken(opened.rule.chapterUrl)
   if (page > 1 && !canPage) return { chapters: [], page, hasMore: false }
   const list = await withTimeout(opened.manager.getChapter(target, page))
-  const chapters = asList(list).map(item => ({
-    url: absoluteUrl(textOf(item.url), opened.summary.host),
-    name: textOf(item.name) || '未命名',
-    cover: exposeImage(opened.summary.id, opened.summary.host, textOf(item.cover)),
-    time: textOf(item.time)
-  })).filter(item => item.url)
+  const chapters = asList(list).map(item => {
+    const road = textOf(item.road)
+    return {
+      url: absoluteUrl(textOf(item.url), opened.summary.host),
+      name: textOf(item.name) || '未命名',
+      cover: exposeImage(opened.summary.id, opened.summary.host, textOf(item.cover)),
+      time: textOf(item.time),
+      ...(road ? { road } : {})
+    }
+  }).filter(item => item.url)
   return { chapters, page, hasMore: canPage && chapters.length > 0 }
 }
 
@@ -395,13 +401,18 @@ async function openReady(root: string, sourceId: unknown) {
   if (!summary.enabled) throw new ImportError('这个源已停用。')
   if (summary.browserRequired) throw new ImportError('当前不支持：这条规则需要浏览器渲染。')
   const rule = alignDiscoverRule(stored)
-  return { summary, rule, manager: createRuleManager(rule as unknown as Rule) as RuleManager }
+  return { summary, rule, manager: openRule(rule) }
 }
 
 async function openManager(root: string, source: SourceSummary) {
   const { rule: stored } = await readStoredRule(root, source.id)
   const rule = alignDiscoverRule(stored)
-  return { summary: source, rule, manager: createRuleManager(rule as unknown as Rule) as RuleManager }
+  return { summary: source, rule, manager: openRule(rule) }
+}
+
+function openRule(rule: Record<string, unknown>) {
+  prepareRuleRuntime()
+  return createRuleManager(rule as unknown as Rule) as RuleManager
 }
 
 /** Mirror rules often update host/searchUrl but leave absolute discoverUrl on a dead domain. */

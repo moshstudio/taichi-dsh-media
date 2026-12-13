@@ -120,23 +120,32 @@ function mediaResponse(response: Response, range: string | null) {
     const value = response.headers.get(name)
     if (value) outbound.set(name, value)
   }
-  if (!outbound.has('accept-ranges')) outbound.set('accept-ranges', 'bytes')
   outbound.set('cache-control', 'private, no-store')
   outbound.set('vary', 'Range')
-  const total = Number(response.headers.get('content-length'))
-  if (range && response.status === 200 && Number.isFinite(total) && total >= 0 && response.body) {
+  const lengthHeader = response.headers.get('content-length')
+  const total = lengthHeader == null || lengthHeader === '' ? Number.NaN : Number(lengthHeader)
+  const canSlice = range && response.status === 200 && Number.isFinite(total) && total > 0 && response.body
+  if (canSlice) {
     const span = parseByteRange(range, total)
     if (span === 'invalid') {
       outbound.set('content-range', `bytes */${total}`)
       outbound.delete('content-length')
+      outbound.set('accept-ranges', 'bytes')
       return new Response(null, { status: 416, headers: outbound })
     }
     if (span) {
       const length = span.end - span.start + 1
       outbound.set('content-range', `bytes ${span.start}-${span.end}/${total}`)
       outbound.set('content-length', String(length))
+      outbound.set('accept-ranges', 'bytes')
       return new Response(sliceBody(response.body, span.start, length), { status: 206, headers: outbound })
     }
+  }
+  // Only advertise Accept-Ranges when the browser can actually seek by bytes.
+  if (response.status === 206 || (Number.isFinite(total) && total > 0) || outbound.has('content-range')) {
+    if (!outbound.has('accept-ranges')) outbound.set('accept-ranges', 'bytes')
+  } else {
+    outbound.delete('accept-ranges')
   }
   return new Response(response.body, { status: response.status, headers: outbound })
 }

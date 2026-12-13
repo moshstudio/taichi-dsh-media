@@ -50,8 +50,8 @@
     }
   },
   "scripts": {
-    "build": "node scripts/build.mjs",
-    "test": "node scripts/check-import.mjs && node scripts/check-app.mjs && node scripts/check-agent.mjs",
+    "build": "pnpm --filter @any-reader/core build && node scripts/build.mjs",
+    "test": "node scripts/check-import.mjs && node scripts/check-app.mjs && node scripts/check-agent.mjs && node scripts/check-rule-runtime.mjs",
     "pack:check": "pnpm build && pnpm pack"
   },
   "devDependencies": {
@@ -64,7 +64,7 @@
     "node": ">=20"
   },
   "dependencies": {
-    "@any-reader/core": "1.11.12",
+    "@any-reader/core": "workspace:*",
     "@any-reader/rule-utils": "1.11.12",
     "artplayer": "^5.4.0",
     "hls.js": "^1.7.5",

@@ -47,7 +47,15 @@ export async function dropSourceEntries(root: string, sourceId: string): Promise
   return library
 }
 
-export async function updateLibrary(root: string, action: unknown, payload: unknown): Promise<LibraryFile> {
+let libraryQueue: Promise<void> = Promise.resolve()
+
+export function updateLibrary(root: string, action: unknown, payload: unknown): Promise<LibraryFile> {
+  const run = libraryQueue.then(() => writeLibraryUpdate(root, action, payload))
+  libraryQueue = run.then(() => undefined, () => undefined)
+  return run
+}
+
+async function writeLibraryUpdate(root: string, action: unknown, payload: unknown): Promise<LibraryFile> {
   const library = await readLibrary(root)
   if (action === 'clear-history') {
     library.history = []

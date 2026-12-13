@@ -2,7 +2,8 @@ import Schema from '@deepseek-ai/schemastery'
 import { registerMediaAgentSkill } from '../src/server/agent-skill.ts'
 import { registerMediaAgentTools } from '../src/server/agent-tools.ts'
 import { loadChapters, loadContent, loadDiscover, loadDiscoverMap, searchCatalog, testSources } from '../src/server/catalog.ts'
-import { ImportError, batchSources, deleteSource, exportRules, importSources, isMediaKind, listSources, readStoredRule, setSourceEnabled, setSourceKind } from '../src/server/sources.ts'
+import { prepareRuleRuntime } from '../src/server/rule-runtime.ts'
+import { ImportError, batchSources, deleteSource, exportRules, importSources, isMediaKind, listSources, readStoredRule, reorderSources, setSourceEnabled, setSourceKind } from '../src/server/sources.ts'
 import { readLibrary, updateLibrary } from '../src/server/library.ts'
 import { proxyMedia, rewritePlaylist } from '../src/server/media.ts'
 import { readSettings, writeSettings } from '../src/server/settings.ts'
@@ -179,6 +180,20 @@ function registerMediaRoutes(ctx: FetchContext, config: MediaConfig) {
         return json({ rules: await exportRules(config.root, body.ids) })
       } catch (error) {
         return fail(ctx, error, '无法导出规则。', 'EXPORT_FAILED')
+      }
+    }
+  })
+
+  ctx.connection.fetch.register({
+    path: '/api/taichi-dsh-media/sources/order',
+    methods: ['POST'],
+    requestBody: 'buffered',
+    async fetch(request: BodyRequest) {
+      try {
+        const body = await readJson(request)
+        return json({ sources: await reorderSources(config.root, body.ids) })
+      } catch (error) {
+        return fail(ctx, error, '无法调整源顺序。', 'ORDER_FAILED')
       }
     }
   })
@@ -380,6 +395,7 @@ export {
   setSourceKind,
   batchSources,
   exportRules,
+  reorderSources,
   readStoredRule,
   deleteSource,
   proxyMedia,
@@ -390,6 +406,7 @@ export {
   loadDiscover,
   loadChapters,
   loadContent,
+  prepareRuleRuntime,
   readLibrary,
   updateLibrary,
   readSettings,
@@ -411,3 +428,10 @@ export {
   runMediaImportTool,
   runMediaListSourcesTool
 } from '../src/server/agent-tools.ts'
+
+export {
+  applySourceOrder,
+  moveVisibleId,
+  nudgeVisibleId,
+  sameIdOrder
+} from '../src/source-order.ts'

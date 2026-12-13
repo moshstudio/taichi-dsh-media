@@ -1,9 +1,12 @@
 import React from 'react'
 import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useActivate } from 'react-activation'
+import { useLocation } from 'react-router-dom'
 import { api } from '../api.ts'
-import { dedupeChapters } from '../chapters.ts'
+import { dedupeChapters, distinctRoads, roadOrdinal } from '../chapters.ts'
 import { useLocale } from '../locale-context.tsx'
 import { readCatalogSnapshot, writeCatalogSnapshot } from '../session-cache.ts'
+import { useWorkFavorite } from '../use-favorite.ts'
 import type { Chapter, MediaKind, PrimaryView, Shell, Work } from '../types.ts'
 import {
   CATALOG_EMPTY_KEY,
@@ -16,7 +19,7 @@ import {
   CATALOG_RESUME_MARKER_KEY,
   KIND_KEY
 } from '../types.ts'
-import { Cover, FadeIn, Fault, FavoriteButton, FixedTabs, ResumeMark, SkeletonList, Spinner, StateView } from '../ui.tsx'
+import { Cover, FadeIn, Fault, FavoriteButton, FixedTabs, ResumeMark, ScrollTabs, SkeletonList, Spinner, StateView } from '../ui.tsx'
 
 const CONTINUE_KEY: Record<MediaKind, string> = {
   novel: 'catalogContinueNovel',
@@ -32,18 +35,22 @@ const START_KEY: Record<MediaKind, string> = {
   audio: 'catalogStartAudio'
 }
 
+const MAX_CHAPTER_PAGES = 50
+
 export function CatalogPage({
   shell,
   work,
   from,
-  resume
+  resumeToken = 0
 }: {
   shell: Shell
   work: Work
   from: PrimaryView
   resume: boolean
+  resumeToken?: number
 }) {
   const { t } = useLocale()
+  const location = useLocation()
   const snapshot = React.useMemo(
     () => readCatalogSnapshot(work.sourceId, work.url),
     [work.sourceId, work.url]
@@ -53,14 +60,14 @@ export function CatalogPage({
   const [page, setPage] = React.useState(() => snapshot?.page ?? 1)
   const [hasMore, setHasMore] = React.useState(() => snapshot?.hasMore ?? false)
   const [error, setError] = React.useState<string | null>(null)
-  const [favorite, setFavorite] = React.useState(() => snapshot?.favorite ?? false)
-  const [busy, setBusy] = React.useState(false)
+  const { favorite, error: favoriteError, toggleFavorite } = useWorkFavorite(work)
   const [loadingMore, setLoadingMore] = React.useState(false)
   const [order, setOrder] = React.useState<'asc' | 'desc'>(() => snapshot?.order ?? 'asc')
   const [query, setQuery] = React.useState(() => snapshot?.query ?? '')
   const [synopsisOpen, setSynopsisOpen] = React.useState(() => snapshot?.synopsisOpen ?? false)
   const [synopsisOverflow, setSynopsisOverflow] = React.useState(false)
   const resumed = React.useRef(false)
+  const seenResume = React.useRef(0)
   const progressRef = React.useRef<HTMLButtonElement>(null)
   const synopsisRef = React.useRef<HTMLParagraphElement>(null)
   const pageRef = React.useRef<HTMLElement>(null)
@@ -75,8 +82,10 @@ export function CatalogPage({
     favorite: snapshot?.favorite ?? false
   })
   const [jumpToken, setJumpToken] = React.useState(0)
+  const [roadPick, setRoadPick] = React.useState('')
   const [showTop, setShowTop] = React.useState(false)
   const [scrollReady, setScrollReady] = React.useState(() => Boolean(snapshot?.chapters))
+  const loadGen = React.useRef(0)
 
   stateRef.current = {
     chapters,
@@ -109,56 +118,77 @@ export function CatalogPage({
     }).catch(() => {})
   }, [work])
 
-  React.useEffect(() => {
-    let cancelled = false
-    api<{ favorites: Work[] }>('/library')
-      .then(body => {
-        if (!cancelled) {
-          setFavorite((body.favorites || []).some(item => item.sourceId === work.sourceId && item.url === work.url))
-        }
-      })
-      .catch(() => {})
-    return () => { cancelled = true }
+  const loadChapters = React.useCallback((nextPage: number) => {
+    const generation = ++loadGen.current
+    setError(null)
+    if (nextPage === 1 && !stateRef.current.chapters) setChapters(null)
+    if (nextPage > 1) setLoadingMore(true)
+    api<{ chapters: Chapter[], hasMore?: boolean }>('/chapters', {
+      method: 'POST',
+      body: JSON.stringify({ sourceId: work.sourceId, url: work.url, page: nextPage })
+    }).then(body => {
+      if (generation !== loadGen.current) return
+      const next = body.chapters || []
+      setChapters(current => nextPage === 1 ? next : dedupeChapters([...(current || []), ...next]))
+      setHasMore(Boolean(body.hasMore))
+      restoredThrough.current = Math.max(restoredThrough.current, nextPage)
+      setScrollReady(true)
+    }).catch(err => {
+      if (generation !== loadGen.current) return
+      const kept = nextPage === 1 && (stateRef.current.chapters?.length || 0) > 0
+      if (nextPage === 1 && !kept) setChapters([])
+      if (!kept) setHasMore(false)
+      setError(err instanceof Error ? err.message : String(err))
+      setScrollReady(true)
+    }).finally(() => {
+      if (generation === loadGen.current) setLoadingMore(false)
+    })
   }, [work.sourceId, work.url])
+
+  const reloadCatalog = React.useCallback(() => {
+    restoredThrough.current = 0
+    if (stateRef.current.page !== 1) {
+      setPage(1)
+      return
+    }
+    loadChapters(1)
+  }, [loadChapters])
 
   React.useEffect(() => {
     if (page <= restoredThrough.current) {
       setScrollReady(true)
       return
     }
-    let cancelled = false
-    setError(null)
-    if (page === 1) setChapters(null)
-    else setLoadingMore(true)
-    api<{ chapters: Chapter[], hasMore?: boolean }>('/chapters', {
-      method: 'POST',
-      body: JSON.stringify({ sourceId: work.sourceId, url: work.url, page })
-    }).then(body => {
-      if (cancelled) return
-      const next = body.chapters || []
-      setChapters(current => page === 1 ? next : dedupeChapters([...(current || []), ...next]))
-      setHasMore(Boolean(body.hasMore))
-      setScrollReady(true)
-    }).catch(err => {
-      if (!cancelled) {
-        if (page === 1) setChapters([])
-        setHasMore(false)
-        setError(err instanceof Error ? err.message : String(err))
-        setScrollReady(true)
-      }
-    }).finally(() => {
-      if (!cancelled) setLoadingMore(false)
-    })
-    return () => { cancelled = true }
-  }, [work.sourceId, work.url, page])
+    loadChapters(page)
+  }, [work.sourceId, work.url, page, loadChapters])
+
+  const sawCatalog = React.useRef(false)
+  React.useEffect(() => {
+    if (sawCatalog.current) return
+    sawCatalog.current = true
+    if (snapshot?.chapters) reloadCatalog()
+  }, [reloadCatalog, snapshot])
+
+  useActivate(() => { reloadCatalog() })
 
   React.useEffect(() => {
-    if (!resume || resumed.current || !chapters || chapters.length === 0) return
-    const index = chapters.findIndex(chapter => chapter.url === work.progressUrl)
-    if (index < 0) return
-    resumed.current = true
-    shell.openChapter(work, chapters, index, from, { chapterPage: page, hasMore })
-  }, [resume, chapters, work, from, shell, page, hasMore])
+    const live = readLiveResume(location, work)
+    const token = live ? (live.token || resumeToken) : 0
+    if (token && seenResume.current !== token) {
+      seenResume.current = token
+      resumed.current = false
+    }
+    if (!live || !token || resumed.current || !live.work.progressUrl || !chapters || chapters.length === 0) return
+    const index = chapters.findIndex(chapter => chapter.url === live.work.progressUrl)
+    if (index >= 0) {
+      resumed.current = true
+      shell.openChapter(live.work, chapters, index, live.from, { chapterPage: page, hasMore })
+      return
+    }
+    if (hasMore && !loadingMore && !error && page < MAX_CHAPTER_PAGES && restoredThrough.current >= page) {
+      setPage(current => current === page ? current + 1 : current)
+    }
+  }, [location, work, resumeToken, chapters, shell, page, hasMore, loadingMore, error])
 
   const description = work.description?.trim() || ''
   React.useLayoutEffect(() => {
@@ -214,33 +244,9 @@ export function CatalogPage({
     scrollTopRef.current = 0
   }
 
-  async function toggleFavorite() {
-    setBusy(true)
-    setError(null)
-    const next = !favorite
-    setFavorite(next)
-    try {
-      if (!next) {
-        await api('/library', {
-          method: 'POST',
-          body: JSON.stringify({ action: 'unfavorite', sourceId: work.sourceId, url: work.url })
-        })
-      } else {
-        await api('/library', {
-          method: 'POST',
-          body: JSON.stringify({ action: 'favorite', entry: work })
-        })
-      }
-    } catch (err) {
-      setFavorite(!next)
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-
   function openAt(index: number) {
     if (!chapters || !chapters[index]) return
+    resumed.current = true
     const chapter = chapters[index]
     persist()
     shell.openChapter(
@@ -252,7 +258,13 @@ export function CatalogPage({
     )
   }
 
-  const progressIndex = chapters?.findIndex(chapter => chapter.url === work.progressUrl) ?? -1
+  const live = readLiveResume(location, work)
+  const progressUrl = live?.work.progressUrl || work.progressUrl
+  const progressIndex = chapters?.findIndex(chapter => chapter.url === progressUrl) ?? -1
+  const resumeMissing = Boolean(
+    live && progressUrl && chapters && chapters.length > 0 && progressIndex < 0 && !error
+  )
+  const resumeSeeking = resumeMissing && hasMore && page < MAX_CHAPTER_PAGES
   const progressChapter = progressIndex >= 0 ? chapters?.[progressIndex] : undefined
   const cover = work.kind === 'video'
     ? { width: 200, height: 112 }
@@ -260,39 +272,52 @@ export function CatalogPage({
       ? { width: 140, height: 140 }
       : { width: 120, height: 168 }
   const showThumb = work.kind === 'video' || work.kind === 'manga'
+  const roads = React.useMemo(() => distinctRoads(chapters || []), [chapters])
+  const progressRoad = progressChapter?.road || ''
+  const selectedRoad = roads.includes(roadPick)
+    ? roadPick
+    : (roads.includes(progressRoad) ? progressRoad : (roads[0] || ''))
+  const multiRoad = roads.length > 1
   const needle = query.trim().toLowerCase()
   const listed = React.useMemo(() => {
     if (!chapters) return []
     const rows = chapters
       .map((chapter, index) => ({ chapter, index }))
+      .filter(item => !multiRoad || item.chapter.road === selectedRoad)
       .filter(item => {
         if (!needle) return true
         return item.chapter.name.toLowerCase().includes(needle)
           || item.chapter.time.toLowerCase().includes(needle)
       })
     return order === 'asc' ? rows : [...rows].reverse()
-  }, [chapters, needle, order])
+  }, [chapters, multiRoad, selectedRoad, needle, order])
 
-  const actionLabel = progressChapter ? t(CONTINUE_KEY[work.kind]) : t(START_KEY[work.kind])
+  const roadProgress = progressChapter && (!multiRoad || progressChapter.road === selectedRoad) ? progressIndex : -1
+  const roadStart = chapters?.findIndex(chapter => !multiRoad || chapter.road === selectedRoad) ?? -1
+  const actionLabel = resumeSeeking
+    ? t('catalogResumeSeeking')
+    : roadProgress >= 0 ? t(CONTINUE_KEY[work.kind]) : t(START_KEY[work.kind])
   const latestChapter = chapters && chapters.length > 0 ? chapters[chapters.length - 1] : undefined
+  const loadedCount = multiRoad
+    ? (chapters?.filter(chapter => chapter.road === selectedRoad).length || 0)
+    : (chapters?.length || 0)
   const loadedLabel = chapters
     ? t(
       hasMore ? CATALOG_LOADED_MORE_KEY[work.kind] : CATALOG_LOADED_COUNT_KEY[work.kind],
-      { count: chapters.length }
+      { count: loadedCount }
     )
     : ''
   const actions = (
     <div className="tdm-catalog-actions">
       <Button
         variant="primary"
-        disabled={!chapters || chapters.length === 0}
-        onClick={() => openAt(progressChapter ? progressIndex : 0)}
+        disabled={!chapters || chapters.length === 0 || resumeSeeking}
+        onClick={() => openAt(roadProgress >= 0 ? roadProgress : roadStart)}
       >
         {actionLabel}
       </Button>
       <FavoriteButton
         active={favorite}
-        busy={busy}
         label={favorite ? t('catalogFavorited') : t('catalogFavorite')}
         onClick={() => void toggleFavorite()}
       />
@@ -385,6 +410,7 @@ export function CatalogPage({
       <div className="tdm-catalog-actions-slot">{actions}</div>
 
       {error ? <Fault>{error}</Fault> : null}
+      {favoriteError ? <Fault>{favoriteError}</Fault> : null}
 
       {chapters === null ? (
         <SkeletonList rows={6} />
@@ -397,6 +423,17 @@ export function CatalogPage({
               <h2 className="tdm-section-title">{t('catalogToc')}</h2>
               <p className="tdm-catalog-toc__count">{loadedLabel}</p>
             </div>
+            {multiRoad ? (
+              <div className="tdm-road-row">
+                <ScrollTabs
+                  id="tdm-catalog-roads"
+                  label={t('playRoads')}
+                  value={selectedRoad}
+                  options={roads.map(name => ({ value: name, label: name }))}
+                  onChange={setRoadPick}
+                />
+              </div>
+            ) : null}
             <div className="tdm-toolbar-row">
               <FixedTabs
                 id="tdm-catalog-order"
@@ -423,6 +460,7 @@ export function CatalogPage({
                 onClick={() => {
                   setQuery('')
                   setOrder('asc')
+                  if (progressRoad) setRoadPick(progressRoad)
                   setJumpToken(token => token + 1)
                 }}
               >
@@ -452,7 +490,7 @@ export function CatalogPage({
                         ) : null}
                         <span className="tdm-chapter__body">
                           <span className="tdm-chapter__title">
-                            <span className="tdm-dimmed">{index + 1}</span>
+                            <span className="tdm-dimmed">{multiRoad ? roadOrdinal(chapters || [], index) : index + 1}</span>
                             <span>{chapter.name}</span>
                           </span>
                           {chapter.time ? <span className="tdm-chapter__time">{chapter.time}</span> : null}
@@ -468,14 +506,16 @@ export function CatalogPage({
         </FadeIn>
       )}
 
-      {resume && work.progressUrl && chapters && progressIndex < 0 ? (
+      {resumeSeeking ? (
+        <StateView tone="loading" label={t('catalogResumeSeeking')} layout="inline" />
+      ) : resumeMissing ? (
         <StateView tone="loading" label={t(CATALOG_RESUME_LATER_KEY[work.kind])} layout="inline" />
       ) : null}
 
       {hasMore ? (
         <Button
           variant="outline"
-          disabled={loadingMore}
+          disabled={loadingMore || resumeSeeking}
           aria-busy={loadingMore || undefined}
           icon={loadingMore ? <Spinner size={14} /> : undefined}
           onClick={() => setPage(current => current + 1)}
@@ -489,6 +529,22 @@ export function CatalogPage({
     <div className="tdm-catalog-dock">{actions}</div>
     </>
   )
+}
+
+function readLiveResume(
+  location: { pathname: string, state: unknown },
+  work: Work
+): { work: Work, from: PrimaryView, token: number } | null {
+  if (location.pathname !== '/catalog' || !location.state || typeof location.state !== 'object') return null
+  const state = location.state as {
+    work?: Work
+    from?: PrimaryView
+    resume?: boolean
+    resumeToken?: number
+  }
+  if (!state.resume || !state.work || !state.from) return null
+  if (state.work.sourceId !== work.sourceId || state.work.url !== work.url) return null
+  return { work: state.work, from: state.from, token: state.resumeToken ?? 0 }
 }
 
 function CatalogTopIcon() {

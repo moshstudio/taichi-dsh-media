@@ -9,6 +9,7 @@ import {
   type PreparedRule
 } from './import-rule.ts'
 import { dropSourceEntries } from './library.ts'
+import { applySourceOrder, sameIdOrder } from '../source-order.ts'
 
 export type { MediaKind } from './import-rule.ts'
 export { ImportError, isMediaKind } from './import-rule.ts'
@@ -205,6 +206,24 @@ export async function exportRules(root: string, ids: unknown): Promise<Record<st
   }
   if (rules.length === 0) throw new ImportError('找不到这个源。', 404, 'SOURCE_NOT_FOUND')
   return rules
+}
+
+/**
+ * Persist a new relative order. `ids` may be the full list or a filtered
+ * subset (type / status / search); other sources keep their slots.
+ */
+export async function reorderSources(root: string, ids: unknown): Promise<SourceSummary[]> {
+  const ordered = sourceIds(ids)
+  if (ordered.length === 0) throw new ImportError('请指定要调整顺序的源。', 400, 'BAD_ORDER')
+  const sources = await listSources(root)
+  const known = new Set(sources.map(source => source.id))
+  for (const id of ordered) {
+    if (!known.has(id)) throw new ImportError('找不到这个源。', 404, 'SOURCE_NOT_FOUND')
+  }
+  const next = applySourceOrder(sources, ordered)
+  if (sameIdOrder(sources, next)) return sources
+  await saveSources(root, next)
+  return next
 }
 
 async function ensureDataRoot(root: string) {

@@ -16,6 +16,8 @@ export type CatalogRouteState = {
   work: Work
   from: PrimaryView
   resume: boolean
+  /** Changes on each resume request so a cached catalog can continue again. */
+  resumeToken?: number
 }
 
 export type ReadRouteState = PlaybackSession
@@ -76,7 +78,13 @@ function CatalogRoute({ shell }: { shell: Shell }) {
   const state = location.state
   return (
     <CachedPage cacheKey={catalogCacheId(state.work)}>
-      <CatalogPage shell={shell} work={state.work} from={state.from} resume={state.resume} />
+      <CatalogPage
+        shell={shell}
+        work={state.work}
+        from={state.from}
+        resume={state.resume}
+        resumeToken={state.resumeToken ?? 0}
+      />
     </CachedPage>
   )
 }

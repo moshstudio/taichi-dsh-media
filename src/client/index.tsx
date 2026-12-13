@@ -28,6 +28,7 @@ import { IconButton } from './ui.tsx'
 import { MusicBar } from './pages/music-bar.tsx'
 
 const KIND_PAGES: MediaKind[] = ['novel', 'manga', 'video', 'audio']
+let catalogResumeSerial = 0
 
 function isKindPage(page: PrimaryView): page is MediaKind {
   return (KIND_PAGES as string[]).includes(page)
@@ -232,7 +233,12 @@ function MediaShell({ sidebarHost }: { sidebarHost: Element | null }) {
     },
     openWork(work, from, resume = false) {
       const previous = parksRef.current[work.kind]
-      const state: CatalogRouteState = { work, from, resume }
+      const state: CatalogRouteState = {
+        work,
+        from,
+        resume,
+        resumeToken: resume ? ++catalogResumeSerial : 0
+      }
       parksRef.current[work.kind] = { pathname: '/catalog', state }
       navigateRef.current('/catalog', { state })
       if (previous && !sameWork(previous.state.work, work)) {
@@ -375,6 +381,8 @@ function MediaShell({ sidebarHost }: { sidebarHost: Element | null }) {
   const primary = catalogState || readState ? null : primaryFromPath(location.pathname)
   const railCurrent = primary ?? catalogState?.work.kind ?? readState?.work.kind ?? null
   const immerse = Boolean(readState)
+  const videoTheater = readState?.work.kind === 'video'
+  const musicVisible = Boolean(nowPlaying) && !videoTheater
   const heading = catalogState
     ? catalogState.work.name
     : readState
@@ -397,7 +405,7 @@ function MediaShell({ sidebarHost }: { sidebarHost: Element | null }) {
         sidebarHost
       ) : null}
       <div className={rootClass} data-taichi-dsh-media="">
-        <div className={nowPlaying ? 'tdm-shell tdm-shell--music' : 'tdm-shell'}>
+        <div className={musicVisible ? 'tdm-shell tdm-shell--music' : 'tdm-shell'}>
           <header className={toolbarClass}>
             {primary === null ? (
               <IconButton
@@ -416,7 +424,7 @@ function MediaShell({ sidebarHost }: { sidebarHost: Element | null }) {
               </div>
             </div>
           </div>
-          <MusicBar shell={shell} />
+          <MusicBar shell={shell} suppressed={videoTheater} routeKey={location.key} />
         </div>
       </div>
     </>

@@ -3,7 +3,19 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { encodeRule } from '@any-reader/rule-utils'
-import { deleteSource, exportRules, importSources, listSources, setSourceEnabled, setSourceKind, testSources } from '../dsh/index.js'
+import {
+  applySourceOrder,
+  deleteSource,
+  exportRules,
+  importSources,
+  listSources,
+  moveVisibleId,
+  nudgeVisibleId,
+  reorderSources,
+  setSourceEnabled,
+  setSourceKind,
+  testSources
+} from '../dsh/index.js'
 
 const root = await mkdtemp(join(tmpdir(), 'duoyue-'))
 
@@ -192,7 +204,35 @@ try {
   const sources = await listSources(root)
   assert.equal(sources.some(source => source.kind === 'image'), false)
   assert.equal(sources.find(source => source.id === 'novel-1').enabled, false)
-  console.log(`import checks passed (${sources.length} sources)`)
+
+  assert.deepEqual(moveVisibleId(['a', 'b', 'c'], 'a', 'c', 'after'), ['b', 'c', 'a'])
+  assert.deepEqual(nudgeVisibleId(['a', 'b', 'c'], 'b', -1), ['b', 'a', 'c'])
+  assert.deepEqual(
+    applySourceOrder(
+      [{ id: 'm1' }, { id: 'n1' }, { id: 'm2' }, { id: 'n2' }],
+      ['m2', 'm1']
+    ).map(item => item.id),
+    ['m2', 'n1', 'm1', 'n2']
+  )
+
+  await importSources(root, JSON.stringify([
+    { id: 'order-v1', name: '影视甲', host: 'https://order-v1.example.com', contentType: 2 },
+    { id: 'order-n1', name: '小说甲', host: 'https://order-n1.example.com', contentType: 1 },
+    { id: 'order-v2', name: '影视乙', host: 'https://order-v2.example.com', contentType: 2 },
+    { id: 'order-n2', name: '小说乙', host: 'https://order-n2.example.com', contentType: 1 }
+  ]), {})
+  const beforeOrder = (await listSources(root)).map(source => source.id)
+  assert.ok(beforeOrder.includes('order-v1') && beforeOrder.includes('order-v2'))
+  const reordered = await reorderSources(root, ['order-v2', 'order-v1'])
+  const afterOrder = reordered.map(source => source.id)
+  const videoSlots = afterOrder.filter(id => id === 'order-v1' || id === 'order-v2')
+  assert.deepEqual(videoSlots, ['order-v2', 'order-v1'])
+  const novelSlots = afterOrder.filter(id => id === 'order-n1' || id === 'order-n2')
+  assert.deepEqual(novelSlots, beforeOrder.filter(id => id === 'order-n1' || id === 'order-n2'))
+  await assert.rejects(reorderSources(root, ['missing-id']), /找不到/)
+  await assert.rejects(reorderSources(root, []), /调整顺序/)
+
+  console.log(`import checks passed (${(await listSources(root)).length} sources)`)
 } finally {
   await rm(root, { recursive: true, force: true })
 }

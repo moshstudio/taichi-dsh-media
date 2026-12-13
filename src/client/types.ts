@@ -37,6 +37,7 @@ export interface Chapter {
   name: string
   cover: string
   time: string
+  road?: string
 }
 
 export interface ShelfEntry extends Work {

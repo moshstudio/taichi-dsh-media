@@ -5,13 +5,24 @@ import {
   Input,
   IconTrashOutlineRegular,
   Modal,
-  Switch
+  Switch,
+  Tooltip,
+  useRowDragPreview
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { ApiError, api } from '../api.ts'
 import { useLocale } from '../locale-context.tsx'
+import {
+  applySourceOrder,
+  moveVisibleId,
+  nudgeVisibleId,
+  sameIdOrder,
+  type DropEdge
+} from '../../source-order.ts'
 import type { MediaKind, Shell, SourceItem } from '../types.ts'
 import { KIND_KEY } from '../types.ts'
-import { EmptyState, FadeIn, Fault, IconButton, ScrollTabs, SkeletonList, Spinner, StateView } from '../ui.tsx'
+import { DragHandle, EmptyState, FadeIn, Fault, IconButton, ScrollTabs, SkeletonList, Spinner, StateView } from '../ui.tsx'
+
+const SOURCE_DRAG_TYPE = 'application/x-tdm-source-order'
 
 const KINDS: MediaKind[] = ['manga', 'novel', 'video', 'audio']
 const STATUSES = ['all', 'enabled', 'disabled', 'script', 'unsupported'] as const
@@ -85,11 +96,16 @@ export function RulesPage({ shell }: { shell: Shell }) {
   const [testKeyword, setTestKeyword] = React.useState(shell.settings.testKeyword)
   const [settingsBusy, setSettingsBusy] = React.useState(false)
   const [settingsError, setSettingsError] = React.useState<string | null>(null)
+  const [draggingId, setDraggingId] = React.useState<string | null>(null)
+  const [dropTarget, setDropTarget] = React.useState<{ id: string, edge: DropEdge } | null>(null)
+  const [orderBusy, setOrderBusy] = React.useState(false)
   const importTouched = React.useRef(false)
   const loadGen = React.useRef(0)
   const detailGen = React.useRef(0)
   const kindGen = React.useRef(0)
   const testGen = React.useRef(0)
+  const orderGen = React.useRef(0)
+  const dropTargetRef = React.useRef<{ id: string, edge: DropEdge } | null>(null)
   const fileRef = React.useRef<HTMLInputElement>(null)
   const textRef = React.useRef<HTMLTextAreaElement>(null)
 
@@ -165,6 +181,9 @@ export function RulesPage({ shell }: { shell: Shell }) {
 
   React.useEffect(() => {
     setSelected([])
+    setDraggingId(null)
+    dropTargetRef.current = null
+    setDropTarget(null)
   }, [filter, status, query])
 
   React.useEffect(() => {
@@ -420,6 +439,37 @@ export function RulesPage({ shell }: { shell: Shell }) {
     setStatus(current => (TEST_STATUSES as readonly string[]).includes(current) ? 'all' : current)
   }, [])
 
+  const clearDrag = React.useCallback(() => {
+    setDraggingId(null)
+    dropTargetRef.current = null
+    setDropTarget(null)
+  }, [])
+
+  const persistOrder = React.useCallback(async (visibleOrderedIds: string[]) => {
+    const previous = sources
+    if (!previous || visibleOrderedIds.length < 2) return
+    const next = applySourceOrder(previous, visibleOrderedIds)
+    if (sameIdOrder(previous, next)) return
+    const gen = ++orderGen.current
+    setSources(next)
+    setOrderBusy(true)
+    try {
+      const body = await api<{ sources: SourceItem[] }>('/sources/order', {
+        method: 'POST',
+        body: JSON.stringify({ ids: visibleOrderedIds })
+      })
+      if (gen !== orderGen.current) return
+      setSources(body.sources)
+      setLoadError(null)
+    } catch (err) {
+      if (gen !== orderGen.current) return
+      setSources(previous)
+      pushToast(explain(err) || t('rulesReorderFailed'))
+    } finally {
+      if (gen === orderGen.current) setOrderBusy(false)
+    }
+  }, [explain, pushToast, sources, t])
+
   const openDetail = React.useCallback(async (source: SourceItem) => {
     const gen = ++detailGen.current
     setDetail({ summary: source, rule: null })
@@ -596,6 +646,57 @@ export function RulesPage({ shell }: { shell: Shell }) {
   const selectAllRef = React.useCallback((node: HTMLInputElement | null) => {
     if (node) node.indeterminate = someVisibleSelected && !allVisibleSelected
   }, [someVisibleSelected, allVisibleSelected])
+
+  const canReorder = visible.length > 1
+  const reorderLocked = orderBusy || actionBusy || testBusy
+  const visibleIds = React.useMemo(() => visible.map(source => source.id), [visible])
+
+  const onRowDragStart = React.useCallback((event: React.DragEvent<HTMLButtonElement>, id: string) => {
+    if (!canReorder || reorderLocked) {
+      event.preventDefault()
+      return
+    }
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData(SOURCE_DRAG_TYPE, id)
+    event.dataTransfer.setData('text/plain', id)
+    setDraggingId(id)
+    dropTargetRef.current = null
+    setDropTarget(null)
+  }, [canReorder, reorderLocked])
+
+  const onRowDragOver = React.useCallback((event: React.DragEvent<HTMLLIElement>, targetId: string) => {
+    if (!draggingId || draggingId === targetId) return
+    if (!event.dataTransfer.types.includes(SOURCE_DRAG_TYPE) && !event.dataTransfer.types.includes('text/plain')) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'move'
+    const rect = event.currentTarget.getBoundingClientRect()
+    const edge: DropEdge = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+    if (dropTargetRef.current?.id === targetId && dropTargetRef.current.edge === edge) return
+    dropTargetRef.current = { id: targetId, edge }
+    setDropTarget(dropTargetRef.current)
+  }, [draggingId])
+
+  const onRowDrop = React.useCallback((event: React.DragEvent<HTMLLIElement>, targetId: string) => {
+    event.preventDefault()
+    const fromId = event.dataTransfer.getData(SOURCE_DRAG_TYPE) || event.dataTransfer.getData('text/plain') || draggingId
+    const edge = dropTargetRef.current?.id === targetId
+      ? dropTargetRef.current.edge
+      : (event.clientY < event.currentTarget.getBoundingClientRect().top + event.currentTarget.getBoundingClientRect().height / 2 ? 'before' : 'after')
+    clearDrag()
+    if (!fromId || !canReorder || reorderLocked) return
+    const nextVisible = moveVisibleId(visibleIds, fromId, targetId, edge)
+    if (nextVisible.join('\0') === visibleIds.join('\0')) return
+    void persistOrder(nextVisible)
+  }, [canReorder, clearDrag, draggingId, persistOrder, reorderLocked, visibleIds])
+
+  const onHandleKeyDown = React.useCallback((event: React.KeyboardEvent<HTMLButtonElement>, id: string) => {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+    if (!canReorder || reorderLocked) return
+    event.preventDefault()
+    const nextVisible = nudgeVisibleId(visibleIds, id, event.key === 'ArrowUp' ? -1 : 1)
+    if (nextVisible.join('\0') === visibleIds.join('\0')) return
+    void persistOrder(nextVisible)
+  }, [canReorder, persistOrder, reorderLocked, visibleIds])
 
   function kindPicker(id: string) {
     return (
@@ -845,7 +946,7 @@ export function RulesPage({ shell }: { shell: Shell }) {
                     <Button
                       size="sm"
                       variant="outline"
-                      disabled={testBusy || actionBusy}
+                      disabled={testBusy || actionBusy || orderBusy}
                       icon={testBusy ? <Spinner size={14} /> : undefined}
                       onClick={() => void runTest(selected)}
                     >
@@ -854,7 +955,7 @@ export function RulesPage({ shell }: { shell: Shell }) {
                     <Button
                       size="sm"
                       variant="ghost"
-                      disabled={actionBusy || testBusy}
+                      disabled={actionBusy || testBusy || orderBusy}
                       onClick={() => void runBatch('enable', selected)}
                     >
                       {t('rulesEnableSelected')}
@@ -862,7 +963,7 @@ export function RulesPage({ shell }: { shell: Shell }) {
                     <Button
                       size="sm"
                       variant="ghost"
-                      disabled={actionBusy || testBusy}
+                      disabled={actionBusy || testBusy || orderBusy}
                       onClick={() => void runBatch('disable', selected)}
                     >
                       {t('rulesDisableSelected')}
@@ -870,7 +971,7 @@ export function RulesPage({ shell }: { shell: Shell }) {
                     <Button
                       size="sm"
                       variant="ghost"
-                      disabled={actionBusy || testBusy}
+                      disabled={actionBusy || testBusy || orderBusy}
                       onClick={() => void exportSelected(selected)}
                     >
                       {t('rulesExport')}
@@ -878,30 +979,43 @@ export function RulesPage({ shell }: { shell: Shell }) {
                     <Button
                       size="sm"
                       variant="ghost"
-                      disabled={actionBusy || testBusy}
+                      disabled={actionBusy || testBusy || orderBusy}
                       onClick={() => setDeleteIds(selected)}
                     >
                       {t('delete')}
                     </Button>
                   </div>
                 </>
+              ) : canReorder ? (
+                <span className="tdm-muted">{t('rulesDragHint')}</span>
               ) : null}
             </div>
             <ul className="tdm-row-list">
-              {visible.map(source => (
+              {visible.map((source, index) => (
                 <SourceRow
                   key={source.id}
                   source={source}
+                  index={index}
+                  total={visible.length}
                   selected={selected.includes(source.id)}
                   showKind={filter === 'all'}
                   busy={busyIds.has(source.id)}
-                  actionsDisabled={actionBusy || testBusy}
+                  actionsDisabled={actionBusy || testBusy || orderBusy}
+                  canReorder={canReorder}
+                  reorderDisabled={reorderLocked}
+                  dragging={draggingId === source.id}
+                  dropEdge={dropTarget?.id === source.id ? dropTarget.edge : null}
                   testState={testResults?.[source.id] || null}
                   onSelect={selectSource}
                   onOpen={openDetail}
                   onToggle={toggle}
                   onDelete={requestDelete}
                   onDiscover={openDiscover}
+                  onDragStart={onRowDragStart}
+                  onDragEnd={clearDrag}
+                  onDragOver={onRowDragOver}
+                  onDrop={onRowDrop}
+                  onHandleKeyDown={onHandleKeyDown}
                   t={t}
                 />
               ))}
@@ -1068,31 +1182,54 @@ export function RulesPage({ shell }: { shell: Shell }) {
 
 const SourceRow = React.memo(function SourceRow({
   source,
+  index,
+  total,
   selected,
   showKind,
   busy,
   actionsDisabled,
+  canReorder,
+  reorderDisabled,
+  dragging,
+  dropEdge,
   testState,
   onSelect,
   onOpen,
   onToggle,
   onDelete,
   onDiscover,
+  onDragStart,
+  onDragEnd,
+  onDragOver,
+  onDrop,
+  onHandleKeyDown,
   t
 }: {
   source: SourceItem
+  index: number
+  total: number
   selected: boolean
   showKind: boolean
   busy: boolean
   actionsDisabled: boolean
+  canReorder: boolean
+  reorderDisabled: boolean
+  dragging: boolean
+  dropEdge: DropEdge | null
   testState: SourceTestStatus | SourceTestResult | null
   onSelect: (id: string, selected: boolean) => void
   onOpen: (source: SourceItem) => void
   onToggle: (source: SourceItem, enabled: boolean) => void
   onDelete: (id: string) => void
   onDiscover: (source: SourceItem) => void
+  onDragStart: (event: React.DragEvent<HTMLButtonElement>, id: string) => void
+  onDragEnd: () => void
+  onDragOver: (event: React.DragEvent<HTMLLIElement>, id: string) => void
+  onDrop: (event: React.DragEvent<HTMLLIElement>, id: string) => void
+  onHandleKeyDown: (event: React.KeyboardEvent<HTMLButtonElement>, id: string) => void
   t: (key: string, vars?: Record<string, string | number>) => string
 }) {
+  const preview = useRowDragPreview('tdm-source-row-drag-preview')
   const meta = [source.host, source.author].filter(Boolean).join(' · ')
   const testStatus = !testState ? null : typeof testState === 'string' ? testState : testState.status
   const testMessage = testState && typeof testState === 'object' ? testState.message : undefined
@@ -1107,7 +1244,34 @@ const SourceRow = React.memo(function SourceRow({
           ? t('rulesTestSkip')
           : null
   return (
-    <li className={source.enabled ? 'tdm-source-row' : 'tdm-source-row tdm-source-row--off'}>
+    <li
+      className={source.enabled ? 'tdm-source-row' : 'tdm-source-row tdm-source-row--off'}
+      data-row-key={source.id}
+      data-dragging={dragging || undefined}
+      data-drop-edge={dropEdge || undefined}
+      onDragOver={event => onDragOver(event, source.id)}
+      onDrop={event => onDrop(event, source.id)}
+    >
+      {canReorder ? (
+        <Tooltip label={t('rulesDragHint')} portal>
+          <DragHandle
+            label={t('rulesDragNamed', { name: source.name }) + ` · ${index + 1}/${total}`}
+            title={t('rulesDrag')}
+            description={t('rulesDragHint')}
+            disabled={actionsDisabled || reorderDisabled}
+            onDragStart={event => {
+              onDragStart(event, source.id)
+              const row = event.currentTarget.closest('[data-row-key]')
+              if (row instanceof HTMLElement) preview.start(event, row)
+            }}
+            onDragEnd={() => {
+              preview.clear()
+              onDragEnd()
+            }}
+            onKeyDown={event => onHandleKeyDown(event, source.id)}
+          />
+        </Tooltip>
+      ) : null}
       <input
         className="tdm-check"
         type="checkbox"
