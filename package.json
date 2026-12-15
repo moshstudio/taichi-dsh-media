@@ -1,6 +1,6 @@
 {
   "name": "taichi-dsh-media",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "多阅：基于 any-reader/eso规则 的多媒体阅读器。",
   "license": "MIT",
   "type": "module",

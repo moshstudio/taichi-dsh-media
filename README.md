@@ -20,4 +20,4 @@ pnpm build
 pnpm pack
 ```
 
-产物为 `taichi-dsh-media-0.1.0.tgz`。用 `dsh plugin add` 安装，或在插件市场用「上传安装包安装」。
+产物为 `taichi-dsh-media-0.1.1.tgz`。用 `dsh plugin add` 安装，或在插件市场用「上传安装包安装」。
