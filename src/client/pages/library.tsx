@@ -11,7 +11,7 @@ import { useLocale, type Translate } from '../locale-context.tsx'
 import { publishFavorite } from '../session-cache.ts'
 import type { MediaKind, PrimaryView, ShelfEntry, Shell } from '../types.ts'
 import { CATALOG_RESUME_MARKER_KEY, KIND_KEY, LIBRARY_PROGRESS_KEY } from '../types.ts'
-import { Cover, EmptyState, FadeIn, Fault, FixedTabs, IconButton, ResumeMark, ScrollTabs, SkeletonList, Spinner } from '../ui.tsx'
+import { Cover, EmptyState, FadeIn, Fault, FixedTabs, IconButton, ScrollTabs, Spinner } from '../ui.tsx'
 
 type LibraryTab = 'favorites' | 'history'
 type LibraryKind = 'all' | MediaKind
@@ -148,27 +148,31 @@ export function LibraryPage({ shell, from }: { shell: Shell, from: PrimaryView }
 
   return (
     <section className="tdm-page">
-      <div className="tdm-toolbar-row">
-        <FixedTabs
-          id="tdm-library-tab"
-          label={t('libraryTabs')}
-          value={tab}
-          onChange={setTab}
-          size="sm"
-          className="tdm-fixed-tabs--compact"
-          options={[
-            { value: 'favorites', label: t('libraryFavorites') },
-            { value: 'history', label: t('libraryHistory') }
-          ]}
-        />
-        {tab === 'history' && (history?.length || 0) > 0 ? (
-          <IconButton
-            variant="outline"
-            label={t('libraryClearHistory')}
-            busy={clearing}
-            icon={<IconTrashOutlineRegular size={14} />}
-            onClick={() => setConfirmClear(true)}
+      <div className="tdm-library-grid tdm-library-head">
+        <div className="tdm-library-head__tabs">
+          <FixedTabs
+            id="tdm-library-tab"
+            label={t('libraryTabs')}
+            value={tab}
+            onChange={setTab}
+            size="sm"
+            className="tdm-fixed-tabs--compact"
+            options={[
+              { value: 'favorites', label: t('libraryFavorites') },
+              { value: 'history', label: t('libraryHistory') }
+            ]}
           />
+        </div>
+        {tab === 'history' && (history?.length || 0) > 0 ? (
+          <div className="tdm-library-head__action">
+            <IconButton
+              variant="outline"
+              label={t('libraryClearHistory')}
+              busy={clearing}
+              icon={<IconTrashOutlineRegular size={14} />}
+              onClick={() => setConfirmClear(true)}
+            />
+          </div>
         ) : null}
       </div>
 
@@ -193,7 +197,7 @@ export function LibraryPage({ shell, from }: { shell: Shell, from: PrimaryView }
       {error ? <Fault>{error}</Fault> : null}
 
       <div id={`tdm-library-tab-${tab}-panel`} role="tabpanel" aria-labelledby={`tdm-library-tab-${tab}`}>
-        {source === null || rows === null ? <SkeletonList rows={5} /> : source.length === 0 ? (
+        {source === null || rows === null ? <LibrarySkeleton /> : source.length === 0 ? (
           <EmptyState
             title={tab === 'favorites' ? t('libraryEmptyFavorites') : t('libraryEmptyHistory')}
             icon={tab === 'favorites' ? 'archive' : 'search'}
@@ -218,10 +222,13 @@ export function LibraryPage({ shell, from }: { shell: Shell, from: PrimaryView }
             <div className="tdm-library-groups">
               {grouped.map(group => (
                 <section key={group.id} className="tdm-library-group">
-                  <h2 className="tdm-section-title">{group.label}</h2>
+                  <div className="tdm-library-grid">
+                    <h2 className="tdm-section-title tdm-library-group__title">{group.label}</h2>
+                  </div>
                   <ShelfList
                     entries={group.items}
                     tab={tab}
+                    showKind={kind === 'all'}
                     continueKey={continueKey}
                     pendingKey={pendingKey}
                     t={t}
@@ -238,6 +245,7 @@ export function LibraryPage({ shell, from }: { shell: Shell, from: PrimaryView }
             <ShelfList
               entries={rows}
               tab={tab}
+              showKind={kind === 'all'}
               continueKey=""
               pendingKey={pendingKey}
               t={t}
@@ -299,6 +307,7 @@ export function LibraryPage({ shell, from }: { shell: Shell, from: PrimaryView }
 function ShelfList({
   entries,
   tab,
+  showKind,
   continueKey,
   pendingKey,
   t,
@@ -308,6 +317,7 @@ function ShelfList({
 }: {
   entries: ShelfEntry[]
   tab: LibraryTab
+  showKind: boolean
   continueKey: string
   pendingKey: string | null
   t: Translate
@@ -316,61 +326,92 @@ function ShelfList({
   onUnfavorite: (entry: ShelfEntry) => void
 }) {
   return (
-    <ul className="tdm-row-list">
+    <ul className="tdm-library-list">
       {entries.map(entry => {
         const key = entryId(entry)
         const rowBusy = pendingKey === key
+        const cover = coverBox(entry.kind)
+        const continuing = tab === 'history' && key === continueKey && Boolean(entry.progressName)
         const sourceLabel = entry.sourceName || t('libraryUnknownSource')
-        const meta = entry.author ? `${entry.author} · ${sourceLabel}` : sourceLabel
+        const detail = entry.progressName
+          ? (continuing
+            ? `${t(CATALOG_RESUME_MARKER_KEY[entry.kind])} ${entry.progressName}`
+            : t(LIBRARY_PROGRESS_KEY[entry.kind], { name: entry.progressName }))
+          : (entry.author ? `${entry.author} · ${sourceLabel}` : sourceLabel)
         return (
-          <li key={key}>
-            <div className="tdm-row tdm-row--action">
-              <button
-                type="button"
-                className="tdm-row__hit"
-                onClick={() => onOpen(entry)}
-              >
-                <Cover src={entry.cover} title={entry.name} width={56} height={76} />
-                <span className="tdm-row__body">
-                  <span className="tdm-row__headline">
-                    <span className="tdm-row__title">{entry.name}</span>
-                    <span className="tdm-row__time">{formatWhen(entry.openedAt, t)}</span>
+          <li key={key} className="tdm-library-row">
+            <button
+              type="button"
+              className="tdm-library-row__hit"
+              onClick={() => onOpen(entry)}
+            >
+              <span className="tdm-library-cover">
+                <Cover
+                  src={entry.cover}
+                  title={entry.name}
+                  width={cover.width}
+                  height={cover.height}
+                  className={cover.className}
+                />
+              </span>
+              <span className="tdm-library-copy">
+                <span className="tdm-row__title">{entry.name}</span>
+                <span className="tdm-row__sub">
+                  {showKind ? <span className="tdm-kind-chip">{t(KIND_KEY[entry.kind])}</span> : null}
+                  <span className={entry.progressName ? 'tdm-row__sub-text tdm-row__sub-text--progress' : 'tdm-row__sub-text'}>
+                    {detail}
                   </span>
-                  <span className="tdm-row__meta">{meta}</span>
-                  {entry.progressName ? (
-                    <span className="tdm-row__progress">
-                      {t(LIBRARY_PROGRESS_KEY[entry.kind], { name: entry.progressName })}
-                    </span>
-                  ) : null}
                 </span>
-                {tab === 'history' && key === continueKey ? (
-                  <ResumeMark label={t(CATALOG_RESUME_MARKER_KEY[entry.kind])} />
-                ) : null}
-              </button>
-              <div className="tdm-row__actions">
-                {tab === 'favorites' ? (
-                  <IconButton
-                    variant="ghost"
-                    label={t('libraryUnfavorite')}
-                    busy={rowBusy}
-                    icon={<ShelfStar />}
-                    onClick={() => onUnfavorite(entry)}
-                  />
-                ) : (
-                  <IconButton
-                    variant="ghost"
-                    label={t('libraryDeleteHistory')}
-                    busy={rowBusy}
-                    icon={<IconTrashOutlineRegular size={14} />}
-                    onClick={() => onRemove(entry)}
-                  />
-                )}
-              </div>
+              </span>
+              <span className="tdm-library-time">{formatWhen(entry.openedAt, t)}</span>
+            </button>
+            <div className="tdm-library-row__action">
+              {tab === 'favorites' ? (
+                <IconButton
+                  variant="ghost"
+                  label={t('libraryUnfavorite')}
+                  busy={rowBusy}
+                  icon={<ShelfStar />}
+                  onClick={() => onUnfavorite(entry)}
+                />
+              ) : (
+                <IconButton
+                  variant="ghost"
+                  label={t('libraryDeleteHistory')}
+                  busy={rowBusy}
+                  icon={<IconTrashOutlineRegular size={14} />}
+                  onClick={() => onRemove(entry)}
+                />
+              )}
             </div>
           </li>
         )
       })}
     </ul>
+  )
+}
+
+function coverBox(kind: MediaKind): { width: number, height: number, className: string } {
+  if (kind === 'video') return { width: 48, height: 27, className: 'tdm-cover--video' }
+  if (kind === 'audio') return { width: 40, height: 40, className: 'tdm-cover--audio' }
+  return { width: 36, height: 48, className: 'tdm-cover--book' }
+}
+
+function LibrarySkeleton() {
+  return (
+    <div className="tdm-library-skeleton" aria-hidden="true">
+      {Array.from({ length: 5 }, (_, index) => (
+        <div key={index} className="tdm-library-grid tdm-library-skeleton__row">
+          <div className="tdm-skeleton-block tdm-library-skeleton__cover" />
+          <div className="tdm-skeleton-lines">
+            <div className="tdm-skeleton-block tdm-skeleton-block--line" style={{ width: '62%' }} />
+            <div className="tdm-skeleton-block tdm-skeleton-block--line" style={{ width: '40%' }} />
+          </div>
+          <div className="tdm-skeleton-block tdm-skeleton-block--line tdm-library-skeleton__time" />
+          <div />
+        </div>
+      ))}
+    </div>
   )
 }
 
