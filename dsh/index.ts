@@ -1,8 +1,11 @@
+import { Readable } from 'node:stream'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import Schema from '@deepseek-ai/schemastery'
 import { registerMediaAgentSkill } from '../src/server/agent-skill.ts'
 import { registerMediaAgentTools } from '../src/server/agent-tools.ts'
 import { loadChapters, loadContent, loadDiscover, loadDiscoverMap, searchCatalog, testSources } from '../src/server/catalog.ts'
 import { prepareRuleRuntime } from '../src/server/rule-runtime.ts'
+import { createRuleManager } from '@any-reader/core'
 import { ImportError, batchSources, deleteSource, exportRules, importSources, isMediaKind, listSources, readStoredRule, reorderSources, setSourceEnabled, setSourceKind } from '../src/server/sources.ts'
 import { readLibrary, updateLibrary } from '../src/server/library.ts'
 import { proxyMedia, rewritePlaylist } from '../src/server/media.ts'
@@ -18,46 +21,162 @@ const MAX_BODY = 8_000_000
 
 type MediaConfig = { root: string }
 
+type Dispose = () => void
+
+type HostLogger = { warn?: (...args: unknown[]) => void; info?: (...args: unknown[]) => void }
+
 type HostContext = {
-  inject: (deps: string[], callback: (scoped: Record<string, unknown>) => void) => void
-  logger?: { warn?: (...args: unknown[]) => void; info?: (...args: unknown[]) => void }
+  inject: (deps: string[], callback: (scoped: HostContext) => void | Dispose) => void
+  effect: (callback: () => void | Dispose, label?: string) => void
+  logger?: HostLogger
 }
 
-type FetchContext = HostContext & {
-  connection: { fetch: { register: (route: unknown) => void } }
+type WebRoute = {
+  kind: 'exact'
+  path: string
+  handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
+}
+
+type WebContext = HostContext & {
+  webServer: { register: (route: WebRoute) => void | Dispose }
+}
+
+type HttpRoute = {
+  path: string
+  methods: string[]
+  requestBody?: string
+  fetch: (request: BodyRequest) => Promise<Response | undefined>
+}
+
+// register() 的返回值才是停用时要调用的注销。没有返回函数时不能当成已经接上生命周期。
+function explicitDisposer(dispose: void | Dispose, label: string, logger?: HostLogger): Dispose {
+  if (typeof dispose === 'function') return dispose
+  logger?.warn?.('taichi-dsh-media: %s did not return a disposer', label)
+  return () => {
+    logger?.warn?.('taichi-dsh-media: %s stayed registered after disable', label)
+  }
+}
+
+function bindRoute(ctx: WebContext, isDisposed: () => boolean, route: HttpRoute) {
+  ctx.effect(() => {
+    const dispose = ctx.webServer.register({
+      kind: 'exact',
+      path: route.path,
+      handler: async (req, res) => {
+        if (isDisposed()) return
+        const method = req.method || 'GET'
+        if (!route.methods.includes(method)) {
+          if (isDisposed() || res.headersSent) return
+          res.writeHead(405, { allow: route.methods.join(', '), 'cache-control': 'no-store' })
+          res.end()
+          return
+        }
+        const response = await route.fetch(incomingRequest(req))
+        if (isDisposed() || response == null || res.headersSent || res.writableEnded) return
+        await writeFetchResponse(res, response)
+      }
+    })
+    return explicitDisposer(dispose, `route ${route.path}`, ctx.logger)
+  }, `taichi-dsh-media: ${route.path}`)
+}
+
+function incomingRequest(req: IncomingMessage): BodyRequest {
+  return {
+    method: req.method,
+    url: req.url,
+    headers: {
+      get(name: string) {
+        const value = req.headers[name.toLowerCase()]
+        if (Array.isArray(value)) return value.join(', ')
+        return value ?? null
+      }
+    },
+    async text() {
+      const chunks: Buffer[] = []
+      for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      return Buffer.concat(chunks).toString('utf8')
+    }
+  }
+}
+
+async function writeFetchResponse(res: ServerResponse, response: Response) {
+  const headers: Record<string, string> = {}
+  response.headers.forEach((value, key) => { headers[key] = value })
+  res.writeHead(response.status, headers)
+  if (!response.body) {
+    res.end()
+    return
+  }
+  const body = Readable.fromWeb(response.body as import('node:stream/web').ReadableStream)
+  await new Promise<void>((resolve, reject) => {
+    body.on('error', reject)
+    res.on('error', reject)
+    res.on('finish', () => resolve())
+    body.pipe(res)
+  })
 }
 
 export function apply(ctx: HostContext, config: MediaConfig) {
   // Same soft-inject pattern as oil-oil/dsh-oil-creator host entry.
+  // Effects live on the injected context, so disable (and a missing service) drops only that capability.
   ctx.inject(['skills'], scoped => {
-    try {
-      registerMediaAgentSkill(scoped as Parameters<typeof registerMediaAgentSkill>[0])
-      ctx.logger?.info?.('taichi-dsh-media: registered skill taichi-media')
-    } catch (error) {
-      ctx.logger?.warn?.(
-        'taichi-dsh-media: skill registration failed: %s',
-        error instanceof Error ? error.message : String(error)
-      )
-    }
+    scoped.effect(() => {
+      try {
+        const dispose = registerMediaAgentSkill(scoped as Parameters<typeof registerMediaAgentSkill>[0])
+        scoped.logger?.info?.('taichi-dsh-media: registered skill taichi-media')
+        return explicitDisposer(dispose, 'skill taichi-media', scoped.logger)
+      } catch (error) {
+        scoped.logger?.warn?.(
+          'taichi-dsh-media: skill registration failed: %s',
+          error instanceof Error ? error.message : String(error)
+        )
+      }
+    }, 'taichi-dsh-media: skill')
   })
   ctx.inject(['tools'], scoped => {
-    try {
-      registerMediaAgentTools(scoped as Parameters<typeof registerMediaAgentTools>[0], config.root)
-      ctx.logger?.info?.('taichi-dsh-media: registered tools taichi_media_list_sources, taichi_media_get_source, taichi_media_import_sources')
-    } catch (error) {
-      ctx.logger?.warn?.(
-        'taichi-dsh-media: tool registration failed: %s',
-        error instanceof Error ? error.message : String(error)
-      )
-    }
+    scoped.effect(() => {
+      try {
+        const dispose = registerMediaAgentTools(scoped as Parameters<typeof registerMediaAgentTools>[0], config.root)
+        scoped.logger?.info?.('taichi-dsh-media: registered tools taichi_media_list_sources, taichi_media_get_source, taichi_media_import_sources')
+        return explicitDisposer(dispose, 'tools taichi_media_list_sources, taichi_media_get_source, taichi_media_import_sources', scoped.logger)
+      } catch (error) {
+        scoped.logger?.warn?.(
+          'taichi-dsh-media: tool registration failed: %s',
+          error instanceof Error ? error.message : String(error)
+        )
+      }
+    }, 'taichi-dsh-media: tools')
   })
-  ctx.inject(['connection'], scoped => {
-    registerMediaRoutes(scoped as FetchContext, config)
+  ctx.inject(['webServer'], scoped => {
+    registerMediaRoutes(scoped as WebContext, config)
   })
 }
 
-function registerMediaRoutes(ctx: FetchContext, config: MediaConfig) {
-  ctx.connection.fetch.register({
+function registerMediaRoutes(ctx: WebContext, config: MediaConfig) {
+  // Set on dispose before route effects run: this effect is registered last, and Cordis disposes effects in reverse order.
+  let disposed = false
+  const finish = <T>(value: T): T | undefined => disposed ? undefined : value
+
+  function json(body: unknown, status = 200) {
+    if (disposed) return
+    return Response.json(body, { status, headers: { 'cache-control': 'no-store' } })
+  }
+
+  function fail(error: unknown, fallback: string, code = '') {
+    const status = typeof (error as { status?: number }).status === 'number'
+      ? (error as { status: number }).status
+      : 500
+    const message = error instanceof ImportError
+      ? error.message
+      : status === 404 && error instanceof Error
+        ? error.message
+        : fallback
+    if (status >= 500) ctx.logger?.warn?.('taichi-dsh-media: %s', error instanceof Error ? error.message : String(error))
+    const resolved = error instanceof ImportError && error.code ? error.code : code
+    return json(resolved ? { error: message, code: resolved } : { error: message }, status)
+  }
+
+  bindRoute(ctx, () => disposed, {
     path: '/api/taichi-dsh-media/sources',
     methods: ['GET'],
     requestBody: 'buffered',
@@ -65,12 +184,12 @@ function registerMediaRoutes(ctx: FetchContext, config: MediaConfig) {
       try {
         return json({ sources: await listSources(config.root) })
       } catch (error) {
-        return fail(ctx, error, '无法读取源列表。', 'LIST_FAILED')
+        return fail(error, '无法读取源列表。', 'LIST_FAILED')
       }
     }
   })
 
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: '/api/taichi-dsh-media/sources/import',
     methods: ['POST'],
     requestBody: 'buffered',
@@ -87,12 +206,12 @@ function registerMediaRoutes(ctx: FetchContext, config: MediaConfig) {
         const { ready: _ready, ...publicOutcome } = outcome
         return json(publicOutcome)
       } catch (error) {
-        return fail(ctx, error, '无法导入规则。', 'IMPORT_FAILED')
+        return fail(error, '无法导入规则。', 'IMPORT_FAILED')
       }
     }
   })
 
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: '/api/taichi-dsh-media/sources/delete',
     methods: ['POST'],
     requestBody: 'buffered',
@@ -102,12 +221,12 @@ function registerMediaRoutes(ctx: FetchContext, config: MediaConfig) {
         if (typeof body.id !== 'string') throw new ImportError('请指定要删除的源。', 400, 'MISSING_ID')
         return json({ sources: await deleteSource(config.root, body.id) })
       } catch (error) {
-        return fail(ctx, error, '无法删除规则。', 'DELETE_FAILED')
+        return fail(error, '无法删除规则。', 'DELETE_FAILED')
       }
     }
   })
 
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: '/api/taichi-dsh-media/sources/enabled',
     methods: ['POST'],
     requestBody: 'buffered',
@@ -119,12 +238,12 @@ function registerMediaRoutes(ctx: FetchContext, config: MediaConfig) {
         }
         return json({ sources: await setSourceEnabled(config.root, body.id, body.enabled) })
       } catch (error) {
-        return fail(ctx, error, '无法更新源的启用状态。', 'ENABLE_FAILED')
+        return fail(error, '无法更新源的启用状态。', 'ENABLE_FAILED')
       }
     }
   })
 
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: '/api/taichi-dsh-media/sources/batch',
     methods: ['POST'],
     requestBody: 'buffered',
@@ -134,12 +253,12 @@ function registerMediaRoutes(ctx: FetchContext, config: MediaConfig) {
         if (typeof body.action !== 'string') throw new ImportError('请选择启用、停用或删除。', 400, 'BAD_ACTION')
         return json({ sources: await batchSources(config.root, body.action, body.ids) })
       } catch (error) {
-        return fail(ctx, error, '无法更新这些源。', 'BATCH_FAILED')
+        return fail(error, '无法更新这些源。', 'BATCH_FAILED')
       }
     }
   })
 
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: '/api/taichi-dsh-media/sources/rule',
     methods: ['POST'],
     requestBody: 'buffered',
@@ -149,12 +268,12 @@ function registerMediaRoutes(ctx: FetchContext, config: MediaConfig) {
         if (typeof body.id !== 'string') throw new ImportError('请指定源。', 400, 'MISSING_ID')
         return json(await readStoredRule(config.root, body.id))
       } catch (error) {
-        return fail(ctx, error, '无法读取这条规则。', 'RULE_UNREADABLE')
+        return fail(error, '无法读取这条规则。', 'RULE_UNREADABLE')
       }
     }
   })
 
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: '/api/taichi-dsh-media/sources/kind',
     methods: ['POST'],
     requestBody: 'buffered',
@@ -165,12 +284,12 @@ function registerMediaRoutes(ctx: FetchContext, config: MediaConfig) {
         if (!isMediaKind(body.kind)) throw new ImportError('请在漫画、小说、影视、音频里选择类型。', 400, 'BAD_KIND')
         return json({ sources: await setSourceKind(config.root, body.id, body.kind) })
       } catch (error) {
-        return fail(ctx, error, '无法更新规则类型。', 'KIND_FAILED')
+        return fail(error, '无法更新规则类型。', 'KIND_FAILED')
       }
     }
   })
 
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: '/api/taichi-dsh-media/sources/export',
     methods: ['POST'],
     requestBody: 'buffered',
@@ -179,12 +298,12 @@ function registerMediaRoutes(ctx: FetchContext, config: MediaConfig) {
         const body = await readJson(request)
         return json({ rules: await exportRules(config.root, body.ids) })
       } catch (error) {
-        return fail(ctx, error, '无法导出规则。', 'EXPORT_FAILED')
+        return fail(error, '无法导出规则。', 'EXPORT_FAILED')
       }
     }
   })
 
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: '/api/taichi-dsh-media/sources/order',
     methods: ['POST'],
     requestBody: 'buffered',
@@ -193,12 +312,12 @@ function registerMediaRoutes(ctx: FetchContext, config: MediaConfig) {
         const body = await readJson(request)
         return json({ sources: await reorderSources(config.root, body.ids) })
       } catch (error) {
-        return fail(ctx, error, '无法调整源顺序。', 'ORDER_FAILED')
+        return fail(error, '无法调整源顺序。', 'ORDER_FAILED')
       }
     }
   })
 
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: '/api/taichi-dsh-media/sources/test',
     methods: ['POST'],
     requestBody: 'buffered',
@@ -207,12 +326,12 @@ function registerMediaRoutes(ctx: FetchContext, config: MediaConfig) {
         const body = await readJson(request)
         return json(await testSources(config.root, body))
       } catch (error) {
-        return fail(ctx, error, '无法测试这些源。', 'TEST_FAILED')
+        return fail(error, '无法测试这些源。', 'TEST_FAILED')
       }
     }
   })
 
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: '/api/taichi-dsh-media/search',
     methods: ['POST'],
     requestBody: 'buffered',
@@ -221,12 +340,12 @@ function registerMediaRoutes(ctx: FetchContext, config: MediaConfig) {
         const body = await readJson(request)
         return json(await searchCatalog(config.root, body))
       } catch (error) {
-        return fail(ctx, error, '搜索失败。')
+        return fail(error, '搜索失败。')
       }
     }
   })
 
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: '/api/taichi-dsh-media/discover-map',
     methods: ['POST'],
     requestBody: 'buffered',
@@ -235,12 +354,12 @@ function registerMediaRoutes(ctx: FetchContext, config: MediaConfig) {
         const body = await readJson(request)
         return json(await loadDiscoverMap(config.root, body.sourceId))
       } catch (error) {
-        return fail(ctx, error, '无法读取发现分类。')
+        return fail(error, '无法读取发现分类。')
       }
     }
   })
 
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: '/api/taichi-dsh-media/discover',
     methods: ['POST'],
     requestBody: 'buffered',
@@ -249,12 +368,12 @@ function registerMediaRoutes(ctx: FetchContext, config: MediaConfig) {
         const body = await readJson(request)
         return json(await loadDiscover(config.root, body.sourceId, body.value, body.page))
       } catch (error) {
-        return fail(ctx, error, '无法读取发现列表。')
+        return fail(error, '无法读取发现列表。')
       }
     }
   })
 
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: '/api/taichi-dsh-media/chapters',
     methods: ['POST'],
     requestBody: 'buffered',
@@ -263,12 +382,12 @@ function registerMediaRoutes(ctx: FetchContext, config: MediaConfig) {
         const body = await readJson(request)
         return json(await loadChapters(config.root, body.sourceId, body.url, body.page))
       } catch (error) {
-        return fail(ctx, error, '无法读取目录。')
+        return fail(error, '无法读取目录。')
       }
     }
   })
 
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: '/api/taichi-dsh-media/content',
     methods: ['POST'],
     requestBody: 'buffered',
@@ -277,12 +396,12 @@ function registerMediaRoutes(ctx: FetchContext, config: MediaConfig) {
         const body = await readJson(request)
         return json(await loadContent(config.root, body.sourceId, body.url))
       } catch (error) {
-        return fail(ctx, error, '无法读取内容。')
+        return fail(error, '无法读取内容。')
       }
     }
   })
 
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: '/api/taichi-dsh-media/library',
     methods: ['GET', 'POST'],
     requestBody: 'buffered',
@@ -297,31 +416,32 @@ function registerMediaRoutes(ctx: FetchContext, config: MediaConfig) {
             : body.entry
         return json(await updateLibrary(config.root, body.action, payload))
       } catch (error) {
-        return fail(ctx, error, request.method === 'GET' ? '无法读取书架。' : '无法更新书架。')
+        return fail(error, request.method === 'GET' ? '无法读取书架。' : '无法更新书架。')
       }
     }
   })
 
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: '/api/taichi-dsh-media/media',
     methods: ['GET'],
     requestBody: 'buffered',
     async fetch(request: BodyRequest) {
       try {
         const current = requestUrl(request)
-        return await proxyMedia(
+        const media = await proxyMedia(
           config.root,
           current.searchParams.get('sourceId') || '',
           current.searchParams.get('url') || '',
           request.headers.get('range')
         )
+        return finish(media)
       } catch (error) {
-        return fail(ctx, error, '无法读取媒体。')
+        return fail(error, '无法读取媒体。')
       }
     }
   })
 
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: '/api/taichi-dsh-media/settings',
     methods: ['GET', 'POST'],
     requestBody: 'buffered',
@@ -333,10 +453,12 @@ function registerMediaRoutes(ctx: FetchContext, config: MediaConfig) {
         const body = await readJson(request)
         return json({ settings: await writeSettings(config.root, body), dataDir: config.root })
       } catch (error) {
-        return fail(ctx, error, request.method === 'GET' ? '无法读取设置。' : '无法保存设置。')
+        return fail(error, request.method === 'GET' ? '无法读取设置。' : '无法保存设置。')
       }
     }
   })
+
+  ctx.effect(() => () => { disposed = true }, 'taichi-dsh-media: requests')
 }
 
 interface BodyRequest {
@@ -370,24 +492,6 @@ async function readJson(request: BodyRequest): Promise<Record<string, unknown>> 
   }
 }
 
-function json(body: unknown, status = 200) {
-  return Response.json(body, { status, headers: { 'cache-control': 'no-store' } })
-}
-
-function fail(ctx: FetchContext, error: unknown, fallback: string, code = '') {
-  const status = typeof (error as { status?: number }).status === 'number'
-    ? (error as { status: number }).status
-    : 500
-  const message = error instanceof ImportError
-    ? error.message
-    : status === 404 && error instanceof Error
-      ? error.message
-      : fallback
-  if (status >= 500) ctx.logger?.warn?.('taichi-dsh-media: %s', error instanceof Error ? error.message : String(error))
-  const resolved = error instanceof ImportError && error.code ? error.code : code
-  return json(resolved ? { error: message, code: resolved } : { error: message }, status)
-}
-
 export {
   importSources,
   listSources,
@@ -407,6 +511,7 @@ export {
   loadChapters,
   loadContent,
   prepareRuleRuntime,
+  createRuleManager,
   readLibrary,
   updateLibrary,
   readSettings,

@@ -1,4 +1,5 @@
 // dsh/index.ts
+import { Readable } from "node:stream";
 import Schema from "@deepseek-ai/schemastery";
 
 // src/server/taichi-media.SKILL.md
@@ -20,8 +21,688 @@ function registerMediaAgentSkill(ctx) {
   return ctx.skills.register(TAICHI_MEDIA_SKILL);
 }
 
-// src/server/catalog.ts
-import { createRuleManager as createRuleManager2 } from "@any-reader/core";
+// packages/any-reader-core/dist/shared/core.c7c5345a.mjs
+import { camelCase as L } from "lodash-es";
+import { ContentType as j } from "@any-reader/rule-utils";
+import * as O from "cheerio";
+import { load as f } from "cheerio";
+import { JSONPath as U } from "jsonpath-plus";
+import R from "crypto-js";
+import C from "xpath.js";
+import { DOMParser as N, MIME_TYPE as D } from "@xmldom/xmldom";
+import W from "axios";
+import P from "iconv-lite";
+import T from "content-type";
+import F from "chardet";
+var I = Object.defineProperty;
+var k = (r2, t, e) => t in r2 ? I(r2, t, { enumerable: true, configurable: true, writable: true, value: e }) : r2[t] = e;
+var E = (r2, t, e) => (k(r2, typeof t != "symbol" ? t + "" : t, e), e);
+function q(r2) {
+  return r2.split("#EXTINF:").map((t) => Array.from(t.matchAll(/ (.*?)="(.*?)"/g)).reduce((e, n) => {
+    e[L(n[1])] = n[2];
+    const a = t.split(`
+`).filter((s) => /^https?:\/\//.test(s));
+    return a.length === 1 && (e.url = a[0]), e;
+  }, {})).filter((t) => t.url && t.tvgId);
+}
+var B = class {
+  constructor(t) {
+    E(this, "_rule"), E(this, "_m3u", []), this._rule = t;
+  }
+  async contentDecoder(t) {
+    return t;
+  }
+  async _getM3UList() {
+    if (this._m3u.length) return;
+    const t = await fetch(this._rule.host).then((e) => e.text());
+    this._m3u = q(t);
+  }
+  async search() {
+    return [];
+  }
+  async getChapter(t) {
+    return [{ name: "\u64AD\u653E", url: t, cover: "", time: "" }];
+  }
+  async getContent(t) {
+    return [t];
+  }
+  async discoverMap() {
+    return await this._getM3UList(), this._m3u.reduce((t, e) => (t.find((n) => n.name === e.groupTitle) || t.push({ name: e.groupTitle, pairs: [{ name: "\u5168\u90E8", value: JSON.stringify(this._m3u.filter((n) => n.groupTitle === e.groupTitle).map((n) => ({ url: n.url, name: n.tvgId, cover: n.tvgLogo, author: "", chapter: "", description: "" }))) }] }), t), []);
+  }
+  async discover(t) {
+    return JSON.parse(t);
+  }
+};
+var z = class extends Error {
+};
+var H = W.create({ timeout: 6e3 });
+function K(r2, t) {
+  return r2.replace(/\$keyword|\$pageSize|\$page|\$host|\$result|searchKey|searchPage/g, (e) => t[e] || "");
+}
+function m(r2, t = "", e = "", n, a = 1, s = 20) {
+  const i = { $keyword: t, searchKey: t, $host: n.host, $result: e, searchPage: a, $pageSize: s, $page: a };
+  let l = { method: "get", url: r2 };
+  typeof r2 == "object" && (l = r2), l.url = K(l.url, i), l.url.startsWith("{") && Object.assign(l, JSON.parse(l.url));
+  const g = n.host.trim();
+  l.url.startsWith("//") ? g.startsWith("https") ? l.url = `https:${l.url}` : l.url = `http:${l.url}` : !l.url.startsWith("http") && !l.url.startsWith("ftp") && (l.url = g + l.url), l.method === "post" && typeof l.body == "object" && Object.assign(l, { body: void 0, data: l.body }), l.headers || (l.headers = {});
+  const o2 = n.userAgent || "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/98.0.4758.80 Safari/537.36 Edg/98.0.1108.50";
+  return typeof o2 == "string" ? o2.startsWith("{") && o2.endsWith("}") ? Object.assign(l.headers, JSON.parse(o2)) : l.headers["User-Agent"] = o2 : typeof o2 == "object" && Object.assign(l.headers, o2), l.encoding, Object.assign({ responseType: "arraybuffer", responseEncoding: void 0 }, l);
+}
+async function b(r2) {
+  const t = await H(r2).then((e) => {
+    const n = T.parse(e.headers["content-type"] || "");
+    let a = n.parameters.charset;
+    a || (a = F.detect(e.data));
+    let s = P.decode(e.data, a || "utf8");
+    return n.type === "text/html" && /<!doctype html>/i.test(s) && (s = f(s, null, true).html()), s;
+  }).catch((e) => {
+    throw new z(e.message);
+  });
+  return { params: r2, body: t };
+}
+async function A(r2, t) {
+  return (await b(m(r2, "", "", t))).body;
+}
+var Z = class {
+  log() {
+  }
+  trace() {
+  }
+  debug() {
+  }
+  info() {
+  }
+  warn() {
+  }
+  error() {
+  }
+};
+var c = ((r2) => (r2[r2.Off = -1] = "Off", r2[r2.Fatal = 0] = "Fatal", r2[r2.Error = 1] = "Error", r2[r2.Warn = 2] = "Warn", r2[r2.Info = 3] = "Info", r2[r2.Debug = 4] = "Debug", r2[r2.Trace = 5] = "Trace", r2))(c || {});
+var X = Object.defineProperty;
+var G = (r2, t, e) => t in r2 ? X(r2, t, { enumerable: true, configurable: true, writable: true, value: e }) : r2[t] = e;
+var w = (r2, t, e) => (G(r2, typeof t != "symbol" ? t + "" : t, e), e);
+var _ = /(\$page)|((^|[^a-zA-Z'"_/-])page([^a-zA-Z0-9'"]|$))/;
+var V = class {
+  constructor(t, e) {
+    w(this, "rule"), w(this, "_nextUrl"), w(this, "analyzerManager"), this.rule = t, this._nextUrl = /* @__PURE__ */ new Map(), this.analyzerManager = e, this.JSEngine.init(), this.JSEngine.setEnvironment({ host: this.rule.host, $host: this.rule.host, cookie: this.rule.cookies, rule: t, page: 1, $page: 1, $pageSize: 20, searchPage: 1 }), this.analyzerManager.logLevel >= c.Debug && this.analyzerManager.logger.debug(`[\u521D\u59CB\u5316\u89C4\u5219] ${t.id} ${t.name}`);
+  }
+  get JSEngine() {
+    return this.analyzerManager.JSEngine;
+  }
+  async request(t) {
+    this.analyzerManager.logLevel >= c.Debug && this.analyzerManager.logger.debug(`[\u7F51\u7EDC\u8BF7\u6C42] -> ${JSON.stringify(t || {})}`);
+    const e = await b(t);
+    return this.analyzerManager.logLevel >= c.Debug && this.analyzerManager.logger.debug(`[\u7F51\u7EDC\u8BF7\u6C42] <- ${String(e.body)}`), e;
+  }
+  async search(t, e = 1, n = 20) {
+    this.analyzerManager.logLevel >= c.Debug && this.analyzerManager.logger.debug(`[\u641C\u7D22] ${t}`);
+    let a = "", s = this.rule.searchUrl;
+    const i = t.match(/url@.+?@url/s);
+    if (i !== null && i[0].length > 0 && (s = i[0].substring(4, i[0].length - 4), t = t.substring(i[0].length)), (e === 1 || _.test(s)) && (a = s), a === null) return [];
+    let l = "", g = "";
+    if (this.JSEngine.setEnvironment({ page: e, $keyword: t, keyword: t, searchKey: t }), this.rule.searchUrl !== "null") {
+      const h = await this.request(m(await this.analyzerManager.parseJsUrl(a), t, "", this.rule, e, n));
+      g = h.body, l = h.params.url;
+    }
+    const o2 = await this.getList(g, this.rule.searchList), u = [];
+    for (const h of o2) u.push({ searchUrl: l, cover: await this.analyzerManager.getString(this.rule.searchCover, h), name: (await this.analyzerManager.getString(this.rule.searchName, h)).trim(), author: await this.analyzerManager.getString(this.rule.searchAuthor, h), chapter: await this.analyzerManager.getString(this.rule.searchChapter, h), description: await this.analyzerManager.getString(this.rule.searchDescription, h), url: await this.analyzerManager.getUrl(this.rule.searchResult, this.rule.host, h) });
+    return u;
+  }
+  async getList(t, e) {
+    const n = e.startsWith("-"), a = await this.analyzerManager.getElements(n ? e.substring(1) : e, t);
+    return n && a.reverse(), a;
+  }
+  async getChapter(t, e = 1) {
+    if (this.analyzerManager.logLevel >= c.Debug && this.analyzerManager.logger.debug(`[getChapter] result:${t}`), this.JSEngine.setEnvironment({ result: t }), this.rule.chapterUrl === "\u6B63\u6587") return [{ url: t, name: this.rule.chapterUrl, cover: "", time: "" }];
+    const n = this.rule.chapterUrl || t;
+    let a = "";
+    if (this.JSEngine.setEnvironment({ page: e }), n !== "null") {
+      const l = await this.request(m(await this.analyzerManager.parseJsUrl(n), "", t, this.rule, e));
+      a = l.body, this.JSEngine.setEnvironment({ baseUrl: l.params.url });
+    }
+    if (this.JSEngine.setEnvironment({ lastResult: t, result: a }), this.rule.enableMultiRoads && this.rule.chapterRoads) {
+      const l = await this.analyzerManager.getElements(this.rule.chapterRoads, a), g = [];
+      for (let o2 = 0; o2 < l.length; o2++) {
+        const u = l[o2], h = (this.rule.chapterRoadName ? (await this.analyzerManager.getString(this.rule.chapterRoadName, u)).trim() : "") || `\u7EBF\u8DEF ${o2 + 1}`, v2 = await this.getList(u, this.rule.chapterList);
+        for (const J2 of v2) g.push(await this.readChapter(J2, h));
+      }
+      if (g.length > 0) return g;
+    }
+    const s = await this.getList(a, this.rule.chapterList), i = [];
+    for (const l of s) i.push(await this.readChapter(l));
+    return i;
+  }
+  async readChapter(t, e = "") {
+    const n = { cover: await this.analyzerManager.getString(this.rule.chapterCover, t), name: (await this.analyzerManager.getString(this.rule.chapterName, t)).trim(), time: await this.analyzerManager.getString(this.rule.chapterTime, t), url: await this.analyzerManager.getUrl(this.rule.chapterResult, this.rule.host, t) };
+    return e && (n.road = e), n;
+  }
+  async getContent(t) {
+    this.analyzerManager.logLevel >= c.Debug && this.analyzerManager.logger.debug(`[getChapter] result:${t}`), this.JSEngine.setEnvironment({ result: t });
+    const e = !!this.rule.contentNextUrl, n = this.rule.contentUrl || t, a = [];
+    let s = 1, i = "", l = "";
+    do {
+      if (i = "", s === 1 ? i = n : e ? l && (i = l) : _.test(n) && (i = n), !i) return a;
+      try {
+        let g = "", o2 = "";
+        if (i !== "null") {
+          const h = await this.request(m(await this.analyzerManager.parseJsUrl(i), "", t, this.rule));
+          g = h.params.url, o2 = h.body;
+        }
+        this.JSEngine.setEnvironment({ page: s, lastResult: t, result: o2, baseUrl: g }), e ? l = await this.analyzerManager.getString(this.rule.contentNextUrl, o2) : l = "";
+        let u = await this.analyzerManager.getStringList(this.rule.contentItems, o2);
+        this.rule.contentType === j.NOVEL && (u = u.join(`
+`).split(`
+`).map((h) => h.trim()).filter((h) => h)), a.push(...u);
+      } catch (g) {
+        console.warn(g);
+        break;
+      }
+      s++;
+    } while (true);
+    return a;
+  }
+  async discoverMap() {
+    const t = [], e = /* @__PURE__ */ new Map();
+    let n = this.rule.discoverUrl.trimStart();
+    n.startsWith("@js:") && (this.JSEngine.setEnvironment({ page: 1, baseUrl: this.rule.host }), n = await this.JSEngine.evaluate(`${n.substring(4)};`));
+    const a = Array.isArray(n) ? n.map((s) => s.toString()) : typeof n == "string" ? n.split(/\n\s*|&&/) : [];
+    for (const s of a) {
+      if (s.trim().length === 0) continue;
+      const i = s.split("::"), l = i[i.length - 1].trim();
+      let g = "\u5168\u90E8", o2 = "\u5168\u90E8";
+      i.length === 2 ? (g = i[0].trim(), o2 = "\u5168\u90E8") : i.length === 3 && (g = i[0].trim(), o2 = i[1].trim()), e.has(g) ? t[e.get(g)].pairs.push({ name: o2, value: l }) : (e.set(g, t.length), t.push({ name: g, pairs: [{ name: o2, value: l }] }));
+    }
+    return t.length === 0 && (this.rule.host.startsWith("http") ? t.push({ name: "\u5168\u90E8", pairs: [{ name: "\u5168\u90E8", value: this.rule.host }] }) : t.push({ name: "example", pairs: [{ name: "example", value: "http://example.com/" }] })), t;
+  }
+  async discover(t, e = 1) {
+    this.JSEngine.setEnvironment({ result: t });
+    const n = this.rule.discoverNextUrl !== void 0 && this.rule.discoverNextUrl.length > 0;
+    let a;
+    if (e === 1) a = t;
+    else if (n && e > 1) {
+      const o2 = this._nextUrl.get(t);
+      o2 !== void 0 && o2.length > 0 && (a = o2);
+    } else /(\$page)|((^|[^a-zA-Z'"_/-])page([^a-zA-Z0-9'"]|$))/.test(t) && (a = t);
+    if (!a) return [];
+    const s = "";
+    let i = "";
+    if (a !== "null") {
+      const { body: o2 } = await this.request(m(await this.analyzerManager.parseJsUrl(a), "", "", this.rule));
+      i = o2;
+    }
+    this.JSEngine.setEnvironment({ page: 1, lastResult: t, result: i, baseUrl: this.rule.host }), n ? this._nextUrl.set(t, await this.analyzerManager.getString(this.rule.discoverNextUrl, i)) : this._nextUrl.delete(t);
+    const l = await this.getList(i, this.rule.discoverList), g = [];
+    for (const o2 of l) {
+      const u = await this.analyzerManager.getString(this.rule.discoverTags, o2);
+      let h = [];
+      u !== void 0 && u.trim() !== "" && (h = u.split(" ").filter((v2) => v2 !== "")), g.push({ searchUrl: s, cover: await this.analyzerManager.getString(this.rule.discoverCover, o2), name: await this.analyzerManager.getString(this.rule.discoverName, o2), author: await this.analyzerManager.getString(this.rule.discoverAuthor, o2), chapter: await this.analyzerManager.getString(this.rule.discoverChapter, o2), description: await this.analyzerManager.getString(this.rule.discoverDescription, o2), url: await this.analyzerManager.getString(this.rule.discoverResult, o2), tags: h });
+    }
+    return g;
+  }
+  contentDecoder(t) {
+    return this.analyzerManager.getString(this.rule.contentDecoder, t);
+  }
+};
+var Y = Object.defineProperty;
+var Q = (r2, t, e) => t in r2 ? Y(r2, t, { enumerable: true, configurable: true, writable: true, value: e }) : r2[t] = e;
+var tt = (r2, t, e) => (Q(r2, typeof t != "symbol" ? t + "" : t, e), e);
+var p = class {
+  constructor(t) {
+    tt(this, "JSEngine"), this.JSEngine = t.JSEngine;
+  }
+  parse(t) {
+    throw new Error("Method not implemented.");
+  }
+  getString(t) {
+    throw new Error("Method not implemented.");
+  }
+  getStringList(t) {
+    throw new Error("Method not implemented.");
+  }
+  getElements(t) {
+    throw new Error("Method not implemented.");
+  }
+};
+var et = Object.defineProperty;
+var rt = (r2, t, e) => t in r2 ? et(r2, t, { enumerable: true, configurable: true, writable: true, value: e }) : r2[t] = e;
+var nt = (r2, t, e) => (rt(r2, typeof t != "symbol" ? t + "" : t, e), e);
+function at(r2) {
+  return r2.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ").replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/<br\/>/g, `
+`);
+}
+function st(r2) {
+  return at(r2.replaceAll(/<\/?(?:div|p|br|hr|h\d|article|b|dd|dl)[^>]*>/g, `
+`).replace(/<!--[\w\W\r\n]*?-->/gim, ""));
+}
+var it = class extends p {
+  constructor() {
+    super(...arguments), nt(this, "_content");
+  }
+  parse(t) {
+    Array.isArray(t) ? this._content = t.join(`
+`) : this._content = t;
+  }
+  async getString(t) {
+    return (await this.getStringList(t)).join("  ");
+  }
+  _getResult(t, e) {
+    const n = f(e || this._content, null, false);
+    switch (t) {
+      case "text":
+        return n.text() || "";
+      case "textNodes":
+        return n.root().children().map((a, s) => n(s).text()).get().join(`
+`).trim() || "";
+      case "outerHtml":
+        return n.html() || "";
+      case "innerHtml":
+        return n.root().map((a, s) => n(s).html()).get().join(`
+`).trim() || "";
+      case "html":
+        return st(n.html()) || "";
+    }
+    return t && n(e || this._content).attr(t)?.trim() || "";
+  }
+  async getStringList(t) {
+    if (!t.includes("@")) return [this._getResult(t)];
+    const [e, n] = t.split("@"), a = f(this._content, null, false);
+    return a(e).map((s, i) => this._getResult(n, a(i).toString())).get();
+  }
+  async getElements(t) {
+    const e = f(this._content, null, false);
+    return e(`${t.trim()}`).map((n, a) => e(a).toString()).get();
+  }
+};
+var lt = Object.defineProperty;
+var ot = (r2, t, e) => t in r2 ? lt(r2, t, { enumerable: true, configurable: true, writable: true, value: e }) : r2[t] = e;
+var gt = (r2, t, e) => (ot(r2, typeof t != "symbol" ? t + "" : t, e), e);
+var d = class extends p {
+  constructor() {
+    super(...arguments), gt(this, "_content");
+  }
+  parse(t) {
+    this._content = t;
+  }
+  async getString(t) {
+    const e = await this.getElements(t);
+    return Array.isArray(e) ? e.join("  ") : e;
+  }
+  async getStringList(t) {
+    return this.getElements(t);
+  }
+  async getElements(t) {
+    return await this.JSEngine.evaluate(t, { result: this._content });
+  }
+};
+var ht = Object.defineProperty;
+var ut = (r2, t, e) => t in r2 ? ht(r2, t, { enumerable: true, configurable: true, writable: true, value: e }) : r2[t] = e;
+var ct = (r2, t, e) => (ut(r2, typeof t != "symbol" ? t + "" : t, e), e);
+var pt = class extends p {
+  constructor() {
+    super(...arguments), ct(this, "_content");
+  }
+  parse(t) {
+    typeof t == "string" ? this._content = JSON.parse(t) : this._content = t;
+  }
+  async getString(t) {
+    const e = await this.getElements(t);
+    return Array.isArray(e) ? e.join("  ") : e;
+  }
+  async getStringList(t) {
+    return this.getElements(t);
+  }
+  async getElements(t) {
+    const e = U({ path: t, json: this._content });
+    return Array.isArray(e) && e.length === 1 ? e[0] : e;
+  }
+};
+var yt = Object.defineProperty;
+var mt = (r2, t, e) => t in r2 ? yt(r2, t, { enumerable: true, configurable: true, writable: true, value: e }) : r2[t] = e;
+var ft = (r2, t, e) => (mt(r2, typeof t != "symbol" ? t + "" : t, e), e);
+var dt = class extends p {
+  constructor() {
+    super(...arguments), ft(this, "_content");
+  }
+  parse(t) {
+    this._content = t;
+  }
+  async getString(t) {
+    const e = this.getElements(t);
+    return Array.isArray(e) ? e.join("  ") : e;
+  }
+  _getResult() {
+    return "";
+  }
+  async getStringList() {
+    return [];
+  }
+  async getElements(t) {
+    return t;
+  }
+};
+var vt = Object.defineProperty;
+var bt = (r2, t, e) => t in r2 ? vt(r2, t, { enumerable: true, configurable: true, writable: true, value: e }) : r2[t] = e;
+var wt = (r2, t, e) => (bt(r2, typeof t != "symbol" ? t + "" : t, e), e);
+var St = class extends p {
+  constructor() {
+    super(...arguments), wt(this, "_content");
+  }
+  replaceSmart(t) {
+    function e(s) {
+      return (...i) => s.replace(/\$(\d+)/, (...l) => i[+l[1]]);
+    }
+    if (!t) return (s) => s;
+    const n = t.split("##"), a = RegExp(n[0], "g");
+    if (n.length === 1) return (s) => s.replaceAll(a, "");
+    {
+      const s = n[1];
+      return s.includes("$") ? n.length === 2 ? (i) => i.replace(a, e(s)) : (i) => i.replace(a, e(s)) : n.length === 2 ? (i) => i.replaceAll(a, s) : (i) => i.replace(a, s);
+    }
+  }
+  parse(t) {
+    Array.isArray(t) ? this._content = t.join(`
+`) : this._content = t;
+  }
+  async getString(t) {
+    return this.replaceSmart(t)(this._content);
+  }
+  async getStringList(t) {
+    return [await this.getString(t)];
+  }
+  async getElements(t) {
+    return this.getString(t);
+  }
+};
+function $(r2, t) {
+  const e = new N().parseFromString(r2, D.HTML);
+  return C(e, t).map((n) => String(n));
+}
+var Et = Object.defineProperty;
+var zt = (r2, t, e) => t in r2 ? Et(r2, t, { enumerable: true, configurable: true, writable: true, value: e }) : r2[t] = e;
+var At = (r2, t, e) => (zt(r2, typeof t != "symbol" ? t + "" : t, e), e);
+var _t = class extends p {
+  constructor() {
+    super(...arguments), At(this, "_content");
+  }
+  parse(t) {
+    Array.isArray(t) ? this._content = t.join(`
+`) : this._content = t;
+  }
+  async getString(t) {
+    const e = await this.getElements(t);
+    return Array.isArray(e) ? e.join("  ") : e;
+  }
+  async getStringList(t) {
+    return this.getElements(t);
+  }
+  async getElements(t) {
+    return $(this._content, t);
+  }
+};
+var $t = Object.defineProperty;
+var Mt = (r2, t, e) => t in r2 ? $t(r2, t, { enumerable: true, configurable: true, writable: true, value: e }) : r2[t] = e;
+var xt = (r2, t, e) => (Mt(r2, typeof t != "symbol" ? t + "" : t, e), e);
+var M = class {
+  static init() {
+  }
+  static setEnvironment(t) {
+  }
+  static async evaluate(...t) {
+    throw new Error("Method not implemented.");
+  }
+};
+xt(M, "environment");
+function Jt(r2) {
+  const t = function(e) {
+    return A(e, r2);
+  };
+  return t.get = (e) => t(e), { cheerio: O, CryptoJS: R, fetch: fetch.bind(globalThis), __http__: (e) => A(e, r2), http: t, xpath: $ };
+}
+var S = class extends Error {
+};
+var Lt = Object.defineProperty;
+var jt = (r2, t, e) => t in r2 ? Lt(r2, t, { enumerable: true, configurable: true, writable: true, value: e }) : r2[t] = e;
+var y = (r2, t, e) => (jt(r2, typeof t != "symbol" ? t + "" : t, e), e);
+var Ot = /@js:|@hetu:|@web:|@webview:|@css:|@json:|@http:|@xpath:|@match:|@regex:|@regexp:|@filter:|@replace:|@encode:|@decode:|^/gi;
+var x = class {
+  constructor(t, e, n = "") {
+    y(this, "analyzer"), y(this, "rule"), y(this, "replace"), this.analyzer = t, this.rule = e, this.replace = n;
+  }
+};
+var Ut = class {
+  constructor(t) {
+    y(this, "analyzers"), y(this, "logger"), y(this, "logLevel"), y(this, "JSEngine"), this.analyzers = t.analyzers || [], this.logger = t.logger || console, this.logLevel = t.logLevel || c.Off, this.JSEngine = t.JSEngine;
+  }
+  getAnalyzer(t) {
+    for (const e of this.analyzers) if (e.pattern.test(t)) return e;
+    return this.analyzers[0];
+  }
+  splitRuleReversed(t) {
+    const e = Array.from(t.matchAll(Ot)).reverse(), n = [];
+    let a = t.length;
+    for (const s of e) {
+      const i = s.index;
+      let l = t.substring(i, a);
+      a = i;
+      const g = this.getAnalyzer(l);
+      l = l.replace(g.replace || g.pattern, "");
+      const o2 = l.indexOf("##");
+      o2 > -1 ? n.push(new x(new g.Analyzer({ JSEngine: this.JSEngine }), l.substring(0, o2), l.substring(o2 + 2))) : n.push(new x(new g.Analyzer({ JSEngine: this.JSEngine }), l, ""));
+    }
+    return n.reverse();
+  }
+  async _getElements(t, e) {
+    if (e || (e = t.rule), t.analyzer instanceof d) try {
+      return await t.analyzer.getElements(e);
+    } catch (n) {
+      throw new S(n?.message);
+    }
+    if (e.includes("&&")) {
+      const n = [];
+      for (const a in e.split("&&")) {
+        const s = await this._getElements(t, a);
+        s && n.push(s);
+      }
+      return n;
+    } else if (e.includes("||")) for (const n in e.split("||")) {
+      const a = await this._getElements(t, n);
+      if (a) return a;
+    }
+    try {
+      return await t.analyzer.getElements(e);
+    } catch (n) {
+      throw new S(n?.message);
+    }
+  }
+  async getElements(t, e) {
+    let n = e;
+    for (const a of this.splitRuleReversed(t)) a.analyzer.parse(n), n = await this._getElements(a);
+    return Array.isArray(n) ? n : [n];
+  }
+  replaceSmart(t) {
+    function e(s) {
+      return (...i) => s.replace(/\$(\d+)/, (...l) => i[+l[1]]);
+    }
+    if (!t) return (s) => s;
+    const n = t.split("##"), a = RegExp(n[0], "g");
+    if (n.length === 1) return (s) => s.replaceAll(a, "");
+    {
+      const s = n[1];
+      return s.includes("$") ? n.length === 2 ? (i) => i.replace(a, e(s)) : (i) => i.replace(a, e(s)) : n.length === 2 ? (i) => i.replaceAll(a, s) : (i) => i.replace(a, s);
+    }
+  }
+  async _getString(t, e) {
+    if (e === void 0 && (e = t.rule), t.analyzer instanceof d) {
+      const a = await t.analyzer.getString(e);
+      return a === null ? "" : Array.isArray(a) ? a.map((s) => typeof s < "u" && String(s).trim()).filter((s) => s).join("  ") : String(a).trim();
+    }
+    let n = "";
+    if (e.includes("&&")) {
+      const a = [];
+      for (const s of e.split("&&")) {
+        const i = await this._getString(t, s);
+        i.length > 0 && a.push(i);
+      }
+      return a.join("  ");
+    } else if (e.includes("||")) for (const a of e.split("||")) {
+      const s = await this._getString(t, a);
+      if (s.length > 0) return s;
+    }
+    else {
+      const a = await t.analyzer.getString(e);
+      Array.isArray(a) ? n = a.map((s) => typeof s < "u" && String(s).trim()).filter((s) => s).join("  ") : a !== null && (n = String(a).trim());
+    }
+    return n.length === 0 ? "" : this.replaceSmart(t.replace)(n);
+  }
+  async getString(t, e) {
+    if (!t) return "";
+    const n = /\{\{(.*?)\}\}/g, a = t.lastIndexOf("{{"), s = t.lastIndexOf("}}");
+    if (a > -1 && a < s) {
+      let l = 0;
+      const g = [];
+      for (const o2 of t.matchAll(n)) g.push(t.substring(l, o2.index)), l = o2.index + o2[0].length, g.push(await this.getString(o2[1], e));
+      return l < t.length && g.push(t.substring(l)), g.join("");
+    }
+    let i = e;
+    for (const l of this.splitRuleReversed(t)) l.analyzer.parse(i), i = await this._getString(l), l.replace && (i = this.replaceSmart(l.replace)(i));
+    return i;
+  }
+  async _getStringList(t, e) {
+    if (e === void 0 && (e = t.rule), t.analyzer instanceof d) return await t.analyzer.getStringList(e);
+    if (e.includes("&&")) {
+      const n = [];
+      for (const a of e.split("&&")) {
+        const s = await this._getStringList(t, a);
+        Array.isArray(s) ? n.push(...s.map((i) => i?.trim()).filter((i) => i)) : s && s.trim() && n.push(s.trim());
+      }
+      return n;
+    } else if (e.includes("||")) {
+      let n = [];
+      for (const a of e.split("||")) {
+        const s = await this._getStringList(t, a);
+        if (Array.isArray(s) ? n = s.map((i) => i?.trim()).filter((i) => i) : s && s.trim() && (n = [s.trim()]), n.length > 0) return n;
+      }
+    } else return await t.analyzer.getStringList(e);
+    return [];
+  }
+  async getStringList(t, e) {
+    if (!t) return [];
+    const n = /\{\{(.*?)\}\}/g, a = t.lastIndexOf("{{"), s = t.lastIndexOf("}}");
+    if (a > -1 && a < s) {
+      let l = 0;
+      const g = [];
+      for (const o2 of t.matchAll(n)) g.push(t.substring(l, o2.index)), l = o2.index + o2[0].length, g.push(await this.getString(o2[1], e));
+      return l < t.length && g.push(t.substring(l)), g.filter((o2) => o2);
+    }
+    let i = e;
+    for (const l of this.splitRuleReversed(t)) l.analyzer.parse(i), i = await this._getStringList(l), l.replace && (i = this.replaceSmart(l.replace)(Array.isArray(i) ? i.join(`
+`) : i));
+    return Array.isArray(i) ? i : [i];
+  }
+  async parseJsUrl(t) {
+    return t.startsWith("@js:") ? await this.JSEngine.evaluate(t.substring(4)) : t;
+  }
+  async getUrl(t, e = "", n = "") {
+    let a = await this.getString(t, n);
+    return typeof a != "string" || (a.startsWith("//") ? e.startsWith("https") ? a = `https:${a}` : a = `http:${a}` : a.startsWith("/") && (a = e + a)), a;
+  }
+};
+
+// packages/any-reader-core/dist/index.mjs
+import v from "node:vm";
+import "lodash-es";
+import "@any-reader/rule-utils";
+import "cheerio";
+import "jsonpath-plus";
+import "crypto-js";
+import "xpath.js";
+import "@xmldom/xmldom";
+import "axios";
+import "iconv-lite";
+import "content-type";
+import "chardet";
+var F2 = Object.defineProperty;
+var P2 = (t, e, n) => e in t ? F2(t, e, { enumerable: true, configurable: true, writable: true, value: n }) : t[e] = n;
+var A2 = (t, e, n) => (P2(t, typeof e != "symbol" ? e + "" : e, n), n);
+var z2 = class extends p {
+  constructor() {
+    super(...arguments), A2(this, "_content"), A2(this, "_url");
+  }
+  parse(e) {
+    Array.isArray(e) ? this._content = e.join(`
+`) : this._content = e, this._url = this._content;
+  }
+  async getString(e) {
+    return (await this.getStringList(e)).join("");
+  }
+  async getStringList(e) {
+    const n = e.split("@@");
+    if (new RegExp(n[0]).test(this._url)) return [{ url: this._url }];
+    throw new Error("\u591A\u9605\u4E0D\u652F\u6301 @filter: \u7684\u6D4F\u89C8\u5668\u55C5\u63A2\u3002");
+  }
+  async getElements(e) {
+    return this.getStringList(e);
+  }
+};
+var x2 = class extends Error {
+};
+var V2 = Object.defineProperty;
+var $2 = (t, e, n) => e in t ? V2(t, e, { enumerable: true, configurable: true, writable: true, value: n }) : t[e] = n;
+var d2 = (t, e, n) => ($2(t, typeof e != "symbol" ? e + "" : e, n), n);
+var o = class r extends M {
+  static setEnvironment(e) {
+    Object.assign(r.environment || {}, e);
+  }
+  static init() {
+    r.VMCtx = v.createContext(Object.assign(/* @__PURE__ */ Object.create(null), Jt(r.environment.rule), { window: {} }));
+  }
+  static async evaluate(e, n = {}) {
+    r.VMCtx || r.init();
+    const { rule: i } = r.environment;
+    let s = "";
+    i?.loadJs && (s += i.loadJs + ";"), s += e + ";";
+    try {
+      const a = v.runInContext(s, Object.assign(r.VMCtx, r.environment, n));
+      return typeof a == "object" && typeof a.then == "function" ? await a : a;
+    } catch (a) {
+      throw new x2(String(a));
+    }
+  }
+};
+d2(o, "environment", {}), d2(o, "VMCtx");
+var E2 = o;
+async function N2(t) {
+  return t.startsWith("@js:") && (t = await E2.evaluate(t.substring(4))), t;
+}
+async function j2(t, e = "", n = "", i) {
+  return await b(m(await N2(t), e, n, i));
+}
+var D2 = Object.defineProperty;
+var W2 = (t, e, n) => e in t ? D2(t, e, { enumerable: true, configurable: true, writable: true, value: n }) : t[e] = n;
+var _2 = (t, e, n) => (W2(t, typeof e != "symbol" ? e + "" : e, n), n);
+var S2 = class extends p {
+  constructor() {
+    super(...arguments), _2(this, "_content");
+  }
+  parse(e) {
+    this._content = e;
+  }
+  async getString(e) {
+    return (await j2(e, "", "", this.JSEngine.environment.rule)).body;
+  }
+  getStringList(e) {
+    throw new Error("Method not implemented.");
+  }
+  getElements(e) {
+    throw new Error("Method not implemented.");
+  }
+};
+function J(t = {}) {
+  return new Ut({ logger: t.logger || new Z(), logLevel: t.logLevel || c.Off, JSEngine: t.JSEngine || E2, analyzers: t.analyzers || [{ pattern: /^@css:/i, Analyzer: it }, { pattern: /^@json:|^\$/i, replace: /^@json:/i, Analyzer: pt }, { pattern: /^@xpath:|^\//i, replace: /^@xpath:/i, Analyzer: _t }, { pattern: /^@regexp:|^@regex:|^:/i, Analyzer: dt }, { pattern: /^@js:/i, Analyzer: d }, { pattern: /^@filter:/i, Analyzer: z2 }, { pattern: /^@replace:/i, Analyzer: St }, { pattern: /^@web:|@webview:/i, Analyzer: S2 }] });
+}
+function q2(t, e) {
+  return t.loadJs === "// @any-reader/parser/iptv" ? new B(t) : new V(t, e || J({}));
+}
 
 // src/server/import-rule.ts
 import { randomUUID } from "node:crypto";
@@ -936,12 +1617,12 @@ function isBlockedHost(host) {
   if (name2.startsWith("::ffff:")) return isBlockedHost(name2.slice("::ffff:".length));
   const kind = isIP(name2);
   if (kind === 4) {
-    const [a, b] = name2.split(".").map(Number);
+    const [a, b2] = name2.split(".").map(Number);
     if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a === 169 && b2 === 254) return true;
+    if (a === 172 && b2 >= 16 && b2 <= 31) return true;
+    if (a === 192 && b2 === 168) return true;
+    if (a === 100 && b2 >= 64 && b2 <= 127) return true;
     return false;
   }
   if (kind === 6) {
@@ -982,7 +1663,6 @@ function headerValue(headers, name2) {
 // src/server/rule-runtime.ts
 import { createRequire } from "node:module";
 import { dirname, join as join3 } from "node:path";
-import { createRuleManager } from "@any-reader/core";
 var ANY_READER_TIMEOUT_MS = 6e3;
 var RULE_HTTP_TIMEOUT_MS = 1e4;
 var prepared = false;
@@ -990,7 +1670,7 @@ function prepareRuleRuntime() {
   if (prepared) return;
   prepared = true;
   relaxAnyReaderTimeout();
-  const probe = createRuleManager({
+  const probe = q2({
     id: "tdm-rule-runtime",
     name: "tdm-rule-runtime",
     host: "https://example.com"
@@ -1055,22 +1735,22 @@ function hold(pending) {
   return pending;
 }
 function relaxAnyReaderTimeout() {
-  let requireFromCore;
+  let requireHere;
   try {
-    requireFromCore = createRequire(createRequire(import.meta.url).resolve("@any-reader/core"));
+    requireHere = createRequire(import.meta.url);
   } catch {
     return;
   }
   const copies = [];
   try {
-    const pkgPath = requireFromCore.resolve("axios/package.json");
-    const loaded = requireFromCore(join3(dirname(pkgPath), "index.js"));
+    const pkgPath = requireHere.resolve("axios/package.json");
+    const loaded = requireHere(join3(dirname(pkgPath), "index.js"));
     copies.push(loaded);
     if (loaded?.default) copies.push(loaded.default);
   } catch {
   }
   try {
-    copies.push(requireFromCore("axios"));
+    copies.push(requireHere("axios"));
   } catch {
   }
   for (const axios of copies) patchAxiosTimeout(axios);
@@ -1475,7 +2155,7 @@ async function openManager(root, source) {
 }
 function openRule(rule) {
   prepareRuleRuntime();
-  return createRuleManager2(rule);
+  return q2(rule);
 }
 function alignDiscoverRule(rule) {
   const discoverUrl = textOf(rule.discoverUrl);
@@ -1832,10 +2512,10 @@ function summarizeGate(outcome) {
 }
 function summarizeTests(outcome, tests) {
   const ok = tests.filter((item) => item.status === "ok").length;
-  const fail2 = tests.filter((item) => item.status === "fail").length;
+  const fail = tests.filter((item) => item.status === "fail").length;
   const skip = tests.filter((item) => item.status === "skip").length;
   const lines = [
-    `\u5DF2\u5BFC\u5165 ${outcome.saved.length} \u4E2A\u6E90\uFF08\u66F4\u65B0 ${outcome.updated}\uFF09\uFF0C\u81EA\u52A8\u6D4B\u6E90\uFF1Aok=${ok} fail=${fail2} skip=${skip}\u3002`
+    `\u5DF2\u5BFC\u5165 ${outcome.saved.length} \u4E2A\u6E90\uFF08\u66F4\u65B0 ${outcome.updated}\uFF09\uFF0C\u81EA\u52A8\u6D4B\u6E90\uFF1Aok=${ok} fail=${fail} skip=${skip}\u3002`
   ];
   for (const item of tests.filter((entry) => entry.status === "fail")) {
     lines.push(`- fail ${item.id} [${item.stage || "unknown"}] ${item.message || "\u65E0\u8BE6\u60C5"}`);
@@ -1843,7 +2523,7 @@ function summarizeTests(outcome, tests) {
   for (const item of tests.filter((entry) => entry.status === "skip")) {
     lines.push(`- skip ${item.id} [${item.stage || "unknown"}] ${item.message || "\u65E0\u8BE6\u60C5"}`);
   }
-  if (fail2 > 0) {
+  if (fail > 0) {
     lines.push("\u8BF7\u6839\u636E stage/message \u6539\u6B63\u89C4\u5219 JSON \u540E\u518D\u6B21\u8C03\u7528\u672C\u5DE5\u5177\uFF08\u76F8\u540C id\uFF0C\u6216\u76F8\u540C host+\u7C7B\u578B\uFF0C\u4F1A\u66F4\u65B0\u5DF2\u6709\u6E90\uFF09\u3002");
   }
   return lines.join("\n");
@@ -1855,35 +2535,119 @@ var Config = Schema.object({
   root: Schema.string().required()
 });
 var MAX_BODY = 8e6;
+function explicitDisposer(dispose, label, logger) {
+  if (typeof dispose === "function") return dispose;
+  logger?.warn?.("taichi-dsh-media: %s did not return a disposer", label);
+  return () => {
+    logger?.warn?.("taichi-dsh-media: %s stayed registered after disable", label);
+  };
+}
+function bindRoute(ctx, isDisposed, route) {
+  ctx.effect(() => {
+    const dispose = ctx.webServer.register({
+      kind: "exact",
+      path: route.path,
+      handler: async (req, res) => {
+        if (isDisposed()) return;
+        const method = req.method || "GET";
+        if (!route.methods.includes(method)) {
+          if (isDisposed() || res.headersSent) return;
+          res.writeHead(405, { allow: route.methods.join(", "), "cache-control": "no-store" });
+          res.end();
+          return;
+        }
+        const response = await route.fetch(incomingRequest(req));
+        if (isDisposed() || response == null || res.headersSent || res.writableEnded) return;
+        await writeFetchResponse(res, response);
+      }
+    });
+    return explicitDisposer(dispose, `route ${route.path}`, ctx.logger);
+  }, `taichi-dsh-media: ${route.path}`);
+}
+function incomingRequest(req) {
+  return {
+    method: req.method,
+    url: req.url,
+    headers: {
+      get(name2) {
+        const value = req.headers[name2.toLowerCase()];
+        if (Array.isArray(value)) return value.join(", ");
+        return value ?? null;
+      }
+    },
+    async text() {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      return Buffer.concat(chunks).toString("utf8");
+    }
+  };
+}
+async function writeFetchResponse(res, response) {
+  const headers = {};
+  response.headers.forEach((value, key) => {
+    headers[key] = value;
+  });
+  res.writeHead(response.status, headers);
+  if (!response.body) {
+    res.end();
+    return;
+  }
+  const body = Readable.fromWeb(response.body);
+  await new Promise((resolve2, reject) => {
+    body.on("error", reject);
+    res.on("error", reject);
+    res.on("finish", () => resolve2());
+    body.pipe(res);
+  });
+}
 function apply(ctx, config) {
   ctx.inject(["skills"], (scoped) => {
-    try {
-      registerMediaAgentSkill(scoped);
-      ctx.logger?.info?.("taichi-dsh-media: registered skill taichi-media");
-    } catch (error) {
-      ctx.logger?.warn?.(
-        "taichi-dsh-media: skill registration failed: %s",
-        error instanceof Error ? error.message : String(error)
-      );
-    }
+    scoped.effect(() => {
+      try {
+        const dispose = registerMediaAgentSkill(scoped);
+        scoped.logger?.info?.("taichi-dsh-media: registered skill taichi-media");
+        return explicitDisposer(dispose, "skill taichi-media", scoped.logger);
+      } catch (error) {
+        scoped.logger?.warn?.(
+          "taichi-dsh-media: skill registration failed: %s",
+          error instanceof Error ? error.message : String(error)
+        );
+      }
+    }, "taichi-dsh-media: skill");
   });
   ctx.inject(["tools"], (scoped) => {
-    try {
-      registerMediaAgentTools(scoped, config.root);
-      ctx.logger?.info?.("taichi-dsh-media: registered tools taichi_media_list_sources, taichi_media_get_source, taichi_media_import_sources");
-    } catch (error) {
-      ctx.logger?.warn?.(
-        "taichi-dsh-media: tool registration failed: %s",
-        error instanceof Error ? error.message : String(error)
-      );
-    }
+    scoped.effect(() => {
+      try {
+        const dispose = registerMediaAgentTools(scoped, config.root);
+        scoped.logger?.info?.("taichi-dsh-media: registered tools taichi_media_list_sources, taichi_media_get_source, taichi_media_import_sources");
+        return explicitDisposer(dispose, "tools taichi_media_list_sources, taichi_media_get_source, taichi_media_import_sources", scoped.logger);
+      } catch (error) {
+        scoped.logger?.warn?.(
+          "taichi-dsh-media: tool registration failed: %s",
+          error instanceof Error ? error.message : String(error)
+        );
+      }
+    }, "taichi-dsh-media: tools");
   });
-  ctx.inject(["connection"], (scoped) => {
+  ctx.inject(["webServer"], (scoped) => {
     registerMediaRoutes(scoped, config);
   });
 }
 function registerMediaRoutes(ctx, config) {
-  ctx.connection.fetch.register({
+  let disposed = false;
+  const finish = (value) => disposed ? void 0 : value;
+  function json(body, status = 200) {
+    if (disposed) return;
+    return Response.json(body, { status, headers: { "cache-control": "no-store" } });
+  }
+  function fail(error, fallback, code = "") {
+    const status = typeof error.status === "number" ? error.status : 500;
+    const message = error instanceof ImportError ? error.message : status === 404 && error instanceof Error ? error.message : fallback;
+    if (status >= 500) ctx.logger?.warn?.("taichi-dsh-media: %s", error instanceof Error ? error.message : String(error));
+    const resolved = error instanceof ImportError && error.code ? error.code : code;
+    return json(resolved ? { error: message, code: resolved } : { error: message }, status);
+  }
+  bindRoute(ctx, () => disposed, {
     path: "/api/taichi-dsh-media/sources",
     methods: ["GET"],
     requestBody: "buffered",
@@ -1891,11 +2655,11 @@ function registerMediaRoutes(ctx, config) {
       try {
         return json({ sources: await listSources(config.root) });
       } catch (error) {
-        return fail(ctx, error, "\u65E0\u6CD5\u8BFB\u53D6\u6E90\u5217\u8868\u3002", "LIST_FAILED");
+        return fail(error, "\u65E0\u6CD5\u8BFB\u53D6\u6E90\u5217\u8868\u3002", "LIST_FAILED");
       }
     }
   });
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: "/api/taichi-dsh-media/sources/import",
     methods: ["POST"],
     requestBody: "buffered",
@@ -1912,11 +2676,11 @@ function registerMediaRoutes(ctx, config) {
         const { ready: _ready, ...publicOutcome } = outcome;
         return json(publicOutcome);
       } catch (error) {
-        return fail(ctx, error, "\u65E0\u6CD5\u5BFC\u5165\u89C4\u5219\u3002", "IMPORT_FAILED");
+        return fail(error, "\u65E0\u6CD5\u5BFC\u5165\u89C4\u5219\u3002", "IMPORT_FAILED");
       }
     }
   });
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: "/api/taichi-dsh-media/sources/delete",
     methods: ["POST"],
     requestBody: "buffered",
@@ -1926,11 +2690,11 @@ function registerMediaRoutes(ctx, config) {
         if (typeof body.id !== "string") throw new ImportError("\u8BF7\u6307\u5B9A\u8981\u5220\u9664\u7684\u6E90\u3002", 400, "MISSING_ID");
         return json({ sources: await deleteSource(config.root, body.id) });
       } catch (error) {
-        return fail(ctx, error, "\u65E0\u6CD5\u5220\u9664\u89C4\u5219\u3002", "DELETE_FAILED");
+        return fail(error, "\u65E0\u6CD5\u5220\u9664\u89C4\u5219\u3002", "DELETE_FAILED");
       }
     }
   });
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: "/api/taichi-dsh-media/sources/enabled",
     methods: ["POST"],
     requestBody: "buffered",
@@ -1942,11 +2706,11 @@ function registerMediaRoutes(ctx, config) {
         }
         return json({ sources: await setSourceEnabled(config.root, body.id, body.enabled) });
       } catch (error) {
-        return fail(ctx, error, "\u65E0\u6CD5\u66F4\u65B0\u6E90\u7684\u542F\u7528\u72B6\u6001\u3002", "ENABLE_FAILED");
+        return fail(error, "\u65E0\u6CD5\u66F4\u65B0\u6E90\u7684\u542F\u7528\u72B6\u6001\u3002", "ENABLE_FAILED");
       }
     }
   });
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: "/api/taichi-dsh-media/sources/batch",
     methods: ["POST"],
     requestBody: "buffered",
@@ -1956,11 +2720,11 @@ function registerMediaRoutes(ctx, config) {
         if (typeof body.action !== "string") throw new ImportError("\u8BF7\u9009\u62E9\u542F\u7528\u3001\u505C\u7528\u6216\u5220\u9664\u3002", 400, "BAD_ACTION");
         return json({ sources: await batchSources(config.root, body.action, body.ids) });
       } catch (error) {
-        return fail(ctx, error, "\u65E0\u6CD5\u66F4\u65B0\u8FD9\u4E9B\u6E90\u3002", "BATCH_FAILED");
+        return fail(error, "\u65E0\u6CD5\u66F4\u65B0\u8FD9\u4E9B\u6E90\u3002", "BATCH_FAILED");
       }
     }
   });
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: "/api/taichi-dsh-media/sources/rule",
     methods: ["POST"],
     requestBody: "buffered",
@@ -1970,11 +2734,11 @@ function registerMediaRoutes(ctx, config) {
         if (typeof body.id !== "string") throw new ImportError("\u8BF7\u6307\u5B9A\u6E90\u3002", 400, "MISSING_ID");
         return json(await readStoredRule(config.root, body.id));
       } catch (error) {
-        return fail(ctx, error, "\u65E0\u6CD5\u8BFB\u53D6\u8FD9\u6761\u89C4\u5219\u3002", "RULE_UNREADABLE");
+        return fail(error, "\u65E0\u6CD5\u8BFB\u53D6\u8FD9\u6761\u89C4\u5219\u3002", "RULE_UNREADABLE");
       }
     }
   });
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: "/api/taichi-dsh-media/sources/kind",
     methods: ["POST"],
     requestBody: "buffered",
@@ -1985,11 +2749,11 @@ function registerMediaRoutes(ctx, config) {
         if (!isMediaKind(body.kind)) throw new ImportError("\u8BF7\u5728\u6F2B\u753B\u3001\u5C0F\u8BF4\u3001\u5F71\u89C6\u3001\u97F3\u9891\u91CC\u9009\u62E9\u7C7B\u578B\u3002", 400, "BAD_KIND");
         return json({ sources: await setSourceKind(config.root, body.id, body.kind) });
       } catch (error) {
-        return fail(ctx, error, "\u65E0\u6CD5\u66F4\u65B0\u89C4\u5219\u7C7B\u578B\u3002", "KIND_FAILED");
+        return fail(error, "\u65E0\u6CD5\u66F4\u65B0\u89C4\u5219\u7C7B\u578B\u3002", "KIND_FAILED");
       }
     }
   });
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: "/api/taichi-dsh-media/sources/export",
     methods: ["POST"],
     requestBody: "buffered",
@@ -1998,11 +2762,11 @@ function registerMediaRoutes(ctx, config) {
         const body = await readJson(request);
         return json({ rules: await exportRules(config.root, body.ids) });
       } catch (error) {
-        return fail(ctx, error, "\u65E0\u6CD5\u5BFC\u51FA\u89C4\u5219\u3002", "EXPORT_FAILED");
+        return fail(error, "\u65E0\u6CD5\u5BFC\u51FA\u89C4\u5219\u3002", "EXPORT_FAILED");
       }
     }
   });
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: "/api/taichi-dsh-media/sources/order",
     methods: ["POST"],
     requestBody: "buffered",
@@ -2011,11 +2775,11 @@ function registerMediaRoutes(ctx, config) {
         const body = await readJson(request);
         return json({ sources: await reorderSources(config.root, body.ids) });
       } catch (error) {
-        return fail(ctx, error, "\u65E0\u6CD5\u8C03\u6574\u6E90\u987A\u5E8F\u3002", "ORDER_FAILED");
+        return fail(error, "\u65E0\u6CD5\u8C03\u6574\u6E90\u987A\u5E8F\u3002", "ORDER_FAILED");
       }
     }
   });
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: "/api/taichi-dsh-media/sources/test",
     methods: ["POST"],
     requestBody: "buffered",
@@ -2024,11 +2788,11 @@ function registerMediaRoutes(ctx, config) {
         const body = await readJson(request);
         return json(await testSources(config.root, body));
       } catch (error) {
-        return fail(ctx, error, "\u65E0\u6CD5\u6D4B\u8BD5\u8FD9\u4E9B\u6E90\u3002", "TEST_FAILED");
+        return fail(error, "\u65E0\u6CD5\u6D4B\u8BD5\u8FD9\u4E9B\u6E90\u3002", "TEST_FAILED");
       }
     }
   });
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: "/api/taichi-dsh-media/search",
     methods: ["POST"],
     requestBody: "buffered",
@@ -2037,11 +2801,11 @@ function registerMediaRoutes(ctx, config) {
         const body = await readJson(request);
         return json(await searchCatalog(config.root, body));
       } catch (error) {
-        return fail(ctx, error, "\u641C\u7D22\u5931\u8D25\u3002");
+        return fail(error, "\u641C\u7D22\u5931\u8D25\u3002");
       }
     }
   });
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: "/api/taichi-dsh-media/discover-map",
     methods: ["POST"],
     requestBody: "buffered",
@@ -2050,11 +2814,11 @@ function registerMediaRoutes(ctx, config) {
         const body = await readJson(request);
         return json(await loadDiscoverMap(config.root, body.sourceId));
       } catch (error) {
-        return fail(ctx, error, "\u65E0\u6CD5\u8BFB\u53D6\u53D1\u73B0\u5206\u7C7B\u3002");
+        return fail(error, "\u65E0\u6CD5\u8BFB\u53D6\u53D1\u73B0\u5206\u7C7B\u3002");
       }
     }
   });
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: "/api/taichi-dsh-media/discover",
     methods: ["POST"],
     requestBody: "buffered",
@@ -2063,11 +2827,11 @@ function registerMediaRoutes(ctx, config) {
         const body = await readJson(request);
         return json(await loadDiscover(config.root, body.sourceId, body.value, body.page));
       } catch (error) {
-        return fail(ctx, error, "\u65E0\u6CD5\u8BFB\u53D6\u53D1\u73B0\u5217\u8868\u3002");
+        return fail(error, "\u65E0\u6CD5\u8BFB\u53D6\u53D1\u73B0\u5217\u8868\u3002");
       }
     }
   });
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: "/api/taichi-dsh-media/chapters",
     methods: ["POST"],
     requestBody: "buffered",
@@ -2076,11 +2840,11 @@ function registerMediaRoutes(ctx, config) {
         const body = await readJson(request);
         return json(await loadChapters(config.root, body.sourceId, body.url, body.page));
       } catch (error) {
-        return fail(ctx, error, "\u65E0\u6CD5\u8BFB\u53D6\u76EE\u5F55\u3002");
+        return fail(error, "\u65E0\u6CD5\u8BFB\u53D6\u76EE\u5F55\u3002");
       }
     }
   });
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: "/api/taichi-dsh-media/content",
     methods: ["POST"],
     requestBody: "buffered",
@@ -2089,11 +2853,11 @@ function registerMediaRoutes(ctx, config) {
         const body = await readJson(request);
         return json(await loadContent(config.root, body.sourceId, body.url));
       } catch (error) {
-        return fail(ctx, error, "\u65E0\u6CD5\u8BFB\u53D6\u5185\u5BB9\u3002");
+        return fail(error, "\u65E0\u6CD5\u8BFB\u53D6\u5185\u5BB9\u3002");
       }
     }
   });
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: "/api/taichi-dsh-media/library",
     methods: ["GET", "POST"],
     requestBody: "buffered",
@@ -2104,29 +2868,30 @@ function registerMediaRoutes(ctx, config) {
         const payload = body.action === "clear-history" ? null : body.action === "unfavorite" || body.action === "remove-history" ? body : body.entry;
         return json(await updateLibrary(config.root, body.action, payload));
       } catch (error) {
-        return fail(ctx, error, request.method === "GET" ? "\u65E0\u6CD5\u8BFB\u53D6\u4E66\u67B6\u3002" : "\u65E0\u6CD5\u66F4\u65B0\u4E66\u67B6\u3002");
+        return fail(error, request.method === "GET" ? "\u65E0\u6CD5\u8BFB\u53D6\u4E66\u67B6\u3002" : "\u65E0\u6CD5\u66F4\u65B0\u4E66\u67B6\u3002");
       }
     }
   });
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: "/api/taichi-dsh-media/media",
     methods: ["GET"],
     requestBody: "buffered",
     async fetch(request) {
       try {
         const current = requestUrl(request);
-        return await proxyMedia(
+        const media = await proxyMedia(
           config.root,
           current.searchParams.get("sourceId") || "",
           current.searchParams.get("url") || "",
           request.headers.get("range")
         );
+        return finish(media);
       } catch (error) {
-        return fail(ctx, error, "\u65E0\u6CD5\u8BFB\u53D6\u5A92\u4F53\u3002");
+        return fail(error, "\u65E0\u6CD5\u8BFB\u53D6\u5A92\u4F53\u3002");
       }
     }
   });
-  ctx.connection.fetch.register({
+  bindRoute(ctx, () => disposed, {
     path: "/api/taichi-dsh-media/settings",
     methods: ["GET", "POST"],
     requestBody: "buffered",
@@ -2138,10 +2903,13 @@ function registerMediaRoutes(ctx, config) {
         const body = await readJson(request);
         return json({ settings: await writeSettings(config.root, body), dataDir: config.root });
       } catch (error) {
-        return fail(ctx, error, request.method === "GET" ? "\u65E0\u6CD5\u8BFB\u53D6\u8BBE\u7F6E\u3002" : "\u65E0\u6CD5\u4FDD\u5B58\u8BBE\u7F6E\u3002");
+        return fail(error, request.method === "GET" ? "\u65E0\u6CD5\u8BFB\u53D6\u8BBE\u7F6E\u3002" : "\u65E0\u6CD5\u4FDD\u5B58\u8BBE\u7F6E\u3002");
       }
     }
   });
+  ctx.effect(() => () => {
+    disposed = true;
+  }, "taichi-dsh-media: requests");
 }
 function requestUrl(request) {
   const raw = request.url || "";
@@ -2165,16 +2933,6 @@ async function readJson(request) {
     throw new ImportError("\u8BF7\u6C42\u683C\u5F0F\u4E0D\u6B63\u786E\u3002", 400, "BAD_REQUEST");
   }
 }
-function json(body, status = 200) {
-  return Response.json(body, { status, headers: { "cache-control": "no-store" } });
-}
-function fail(ctx, error, fallback, code = "") {
-  const status = typeof error.status === "number" ? error.status : 500;
-  const message = error instanceof ImportError ? error.message : status === 404 && error instanceof Error ? error.message : fallback;
-  if (status >= 500) ctx.logger?.warn?.("taichi-dsh-media: %s", error instanceof Error ? error.message : String(error));
-  const resolved = error instanceof ImportError && error.code ? error.code : code;
-  return json(resolved ? { error: message, code: resolved } : { error: message }, status);
-}
 export {
   Config,
   TAICHI_MEDIA_SKILL,
@@ -2185,6 +2943,7 @@ export {
   applySourceOrder,
   batchSources,
   buildMediaImportToolResult,
+  q2 as createRuleManager,
   deleteSource,
   exportRules,
   importSources,

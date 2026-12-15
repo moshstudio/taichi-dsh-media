@@ -1,4 +1,3 @@
-import puppeteer from 'puppeteer';
 import { Analyzer } from './Analyzer';
 
 export class AnalyzerFilter extends Analyzer {
@@ -25,48 +24,10 @@ export class AnalyzerFilter extends Analyzer {
       return [{ url: this._url }];
     }
 
-    const browser = await puppeteer.launch({
-      // headless: false,
-      timeout: 5000,
-      args: ['--no-sandbox', '--disable-setuid-sandbox']
-    });
-    const page = await browser.newPage();
-    await page.setRequestInterception(true);
-
-    const result: any = [];
-    page.on('request', (req) => {
-      if (req.isInterceptResolutionHandled()) return;
-      const url = req.url();
-
-      if (reg.test(url)) {
-        result.push({
-          url,
-          method: req.method(),
-          headers: req.headers()
-        });
-        req.abort();
-      } else {
-        req.continue();
-      }
-    });
-
-    await page.goto(this._url);
-    await page.setViewport({ width: 1080, height: 1024 });
-    await sleep(4000); // 有时候可能是异步加载视频
-    await browser.close();
-    return result;
+    throw new Error('多阅不支持 @filter: 的浏览器嗅探。');
   }
 
   async getElements(rule: string): Promise<string[]> {
     return this.getStringList(rule);
   }
-}
-
-/**
- * 延时
- * @param {number} time 时间
- * @returns
- */
-export function sleep(time: number) {
-  return new Promise((resolve) => setTimeout(resolve, time));
 }

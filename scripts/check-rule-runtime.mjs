@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import net from 'node:net'
-import { createRuleManager } from '@any-reader/core'
-import { prepareRuleRuntime } from '../dsh/index.js'
+import { createRuleManager, prepareRuleRuntime } from '../dsh/index.js'
 
 const rejected = []
 process.on('unhandledRejection', error => {

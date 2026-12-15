@@ -112,7 +112,7 @@ type PluginContext = {
   effect: (factory: () => (() => void) | void, label?: string) => void
   get?: (name: string) => HostLayout | undefined
   locale: {
-    register: (namespace: string, dicts: { zh: Record<string, string>, en: Record<string, string> }) => unknown
+    register: (namespace: string, dicts: { zh: Record<string, string>, en: Record<string, string> }) => () => void
     bind: (namespace: string) => Translate
   }
   slots: {
@@ -566,7 +566,7 @@ export function apply(ctx: PluginContext) {
   }
   const t = ctx.locale.bind(NS)
 
-  ctx.effect(() => { ctx.locale.register(NS, { zh, en }) }, 'taichi-dsh-media: dictionaries')
+  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'taichi-dsh-media: dictionaries')
   ctx.effect(() => ensureStyles(), 'taichi-dsh-media: styles')
   ctx.effect(() => {
     const home = () => {

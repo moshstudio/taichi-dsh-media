@@ -18,6 +18,18 @@ await esbuild.build({
   platform: 'node',
   target: 'node20',
   packages: 'external',
+  plugins: [
+    {
+      name: 'bundle-any-reader-core',
+      setup(build) {
+        // Ship the local fork inside the plugin. The npm copy of
+        // @any-reader/core depends on puppeteer, which the host then installs.
+        build.onResolve({ filter: /^@any-reader\/core$/ }, () => ({
+          path: join(root, 'packages/any-reader-core/dist/index.mjs')
+        }))
+      }
+    }
+  ],
   loader: { '.md': 'text' },
   logLevel: 'info'
 })

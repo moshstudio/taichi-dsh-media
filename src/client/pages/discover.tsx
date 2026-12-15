@@ -21,11 +21,37 @@ interface DiscoverGroup {
   pairs: Array<{ name: string, value: string }>
 }
 
+type CategoryView = {
+  items: SearchHit[]
+  page: number
+  hasMore: boolean
+  scrollTop: number
+}
+
+function categoryKey(sourceId: string, value: string): string {
+  return `${sourceId}\0${value}`
+}
+
+function discoverScrollTop(node: HTMLElement | null): number {
+  if (!node) return 0
+  const slot = node.closest('.tdm-page-slot')
+  const slotTop = slot instanceof HTMLElement ? slot.scrollTop : 0
+  return Math.max(node.scrollTop, slotTop)
+}
+
+function setDiscoverScroll(node: HTMLElement | null, top: number): void {
+  if (!node) return
+  node.scrollTop = top
+  const slot = node.closest('.tdm-page-slot')
+  if (slot instanceof HTMLElement) slot.scrollTop = top
+}
+
 export function DiscoverPage({ kind, shell, from }: { kind: MediaKind, shell: Shell, from: PrimaryView }) {
   const { t } = useLocale()
   const [sources, setSources] = React.useState<SourceItem[] | null>(null)
   const [sourceId, setSourceId] = React.useState('')
   const [groups, setGroups] = React.useState<DiscoverGroup[]>([])
+  const [mapSourceId, setMapSourceId] = React.useState('')
   const [value, setValue] = React.useState('')
   const [items, setItems] = React.useState<SearchHit[] | null>(null)
   const [page, setPage] = React.useState(1)
@@ -33,7 +59,17 @@ export function DiscoverPage({ kind, shell, from }: { kind: MediaKind, shell: Sh
   const [error, setError] = React.useState<string | null>(null)
   const [busy, setBusy] = React.useState(false)
   const shellRef = React.useRef(shell)
+  const pageRef = React.useRef<HTMLElement>(null)
+  const mapsRef = React.useRef(new Map<string, DiscoverGroup[]>())
+  const viewsRef = React.useRef(new Map<string, CategoryView>())
+  const pickedRef = React.useRef(new Map<string, string>())
+  const itemsRef = React.useRef<SearchHit[] | null>(null)
+  const mapSourceRef = React.useRef('')
+  const valueRef = React.useRef('')
   shellRef.current = shell
+  itemsRef.current = items
+  mapSourceRef.current = mapSourceId
+  valueRef.current = value
 
   const reloadSources = React.useCallback(() => {
     let cancelled = false
@@ -61,6 +97,61 @@ export function DiscoverPage({ kind, shell, from }: { kind: MediaKind, shell: Sh
   React.useEffect(() => reloadSources(), [reloadSources])
   useActivate(() => { reloadSources() })
 
+  const rememberLeaving = React.useCallback(() => {
+    const previousId = mapSourceRef.current
+    const previousValue = valueRef.current
+    if (!previousId || !previousValue) return
+    const key = categoryKey(previousId, previousValue)
+    const existing = viewsRef.current.get(key)
+    if (!existing || existing.items.length === 0) return
+    viewsRef.current.set(key, {
+      ...existing,
+      scrollTop: discoverScrollTop(pageRef.current)
+    })
+  }, [])
+
+  const applyCategory = React.useCallback((id: string, nextValue: string) => {
+    const previousId = mapSourceRef.current
+    const previousValue = valueRef.current
+    if (previousId !== id || previousValue !== nextValue) rememberLeaving()
+    pickedRef.current.set(id, nextValue)
+    setValue(nextValue)
+    const view = viewsRef.current.get(categoryKey(id, nextValue))
+    // Empty and failed loads stay uncached, so the next visit requests them again.
+    if (view && view.items.length > 0) {
+      setItems(view.items)
+      setPage(view.page)
+      setHasMore(view.hasMore)
+      setError(null)
+      setBusy(false)
+      return
+    }
+    setItems(null)
+    setPage(1)
+    setHasMore(false)
+    setError(null)
+    setBusy(true)
+  }, [rememberLeaving])
+
+  const applyMap = React.useCallback((id: string, next: DiscoverGroup[]) => {
+    setMapSourceId(id)
+    setGroups(next)
+    const values = next.flatMap(group => group.pairs.map(pair => pair.value))
+    const remembered = pickedRef.current.get(id)
+    const nextValue = remembered && values.includes(remembered) ? remembered : (values[0] || '')
+    if (!nextValue) {
+      if (mapSourceRef.current !== id || valueRef.current) rememberLeaving()
+      setValue('')
+      setItems([])
+      setPage(1)
+      setHasMore(false)
+      setError(null)
+      setBusy(false)
+      return
+    }
+    applyCategory(id, nextValue)
+  }, [applyCategory, rememberLeaving])
+
   React.useEffect(() => {
     if (!sources) return
     const pending = shell.pendingDiscoverId
@@ -71,14 +162,26 @@ export function DiscoverPage({ kind, shell, from }: { kind: MediaKind, shell: Sh
 
   React.useEffect(() => {
     if (!sourceId) {
+      setMapSourceId('')
       setGroups([])
       setValue('')
       setItems(null)
+      setPage(1)
+      setHasMore(false)
+      setBusy(false)
+      return
+    }
+    const known = mapsRef.current.get(sourceId)
+    if (known) {
+      applyMap(sourceId, known)
       return
     }
     let cancelled = false
+    rememberLeaving()
     setBusy(true)
     setError(null)
+    setMapSourceId('')
+    setGroups([])
     setValue('')
     setItems(null)
     setPage(1)
@@ -89,24 +192,32 @@ export function DiscoverPage({ kind, shell, from }: { kind: MediaKind, shell: Sh
     }).then(body => {
       if (cancelled) return
       const next = body.groups || []
-      setGroups(next)
-      setValue(next[0]?.pairs[0]?.value || '')
-      if (next.length === 0) setItems([])
+      mapsRef.current.set(sourceId, next)
+      applyMap(sourceId, next)
     }).catch(err => {
-      if (!cancelled) {
-        setGroups([])
-        setValue('')
-        setItems([])
-        setError(err instanceof Error ? err.message : String(err))
-      }
-    }).finally(() => {
-      if (!cancelled) setBusy(false)
+      if (cancelled) return
+      setMapSourceId(sourceId)
+      setGroups([])
+      setValue('')
+      setItems([])
+      setHasMore(false)
+      setError(err instanceof Error ? err.message : String(err))
+      setBusy(false)
     })
     return () => { cancelled = true }
-  }, [sourceId])
+  }, [sourceId, applyMap, rememberLeaving])
 
   React.useEffect(() => {
-    if (!sourceId || !value) return
+    if (!sourceId || !value || mapSourceId !== sourceId) return
+    const key = categoryKey(sourceId, value)
+    const view = viewsRef.current.get(key)
+    if (view && view.items.length > 0 && page <= view.page) {
+      setItems(view.items)
+      setHasMore(view.hasMore)
+      setBusy(false)
+      setError(null)
+      return
+    }
     let cancelled = false
     setBusy(true)
     setError(null)
@@ -117,19 +228,62 @@ export function DiscoverPage({ kind, shell, from }: { kind: MediaKind, shell: Sh
     }).then(body => {
       if (cancelled) return
       const next = body.items || []
-      setItems(current => page === 1 ? next : [...(current || []), ...next])
+      const merged = page === 1 ? next : [...(itemsRef.current || []), ...next]
+      if (merged.length > 0) {
+        const previous = viewsRef.current.get(key)
+        viewsRef.current.set(key, {
+          items: merged,
+          page,
+          hasMore: Boolean(body.hasMore),
+          scrollTop: previous?.scrollTop ?? 0
+        })
+      } else {
+        viewsRef.current.delete(key)
+      }
+      setItems(merged)
       setHasMore(Boolean(body.hasMore))
     }).catch(err => {
-      if (!cancelled) {
-        if (page === 1) setItems([])
-        setHasMore(false)
-        setError(err instanceof Error ? err.message : String(err))
+      if (cancelled) return
+      if (page === 1) {
+        viewsRef.current.delete(key)
+        setItems([])
       }
+      setHasMore(false)
+      setError(err instanceof Error ? err.message : String(err))
     }).finally(() => {
       if (!cancelled) setBusy(false)
     })
     return () => { cancelled = true }
-  }, [sourceId, value, page])
+  }, [sourceId, mapSourceId, value, page])
+
+  React.useLayoutEffect(() => {
+    if (!pageRef.current || !sourceId) return
+    if (mapSourceId !== sourceId || !value) {
+      setDiscoverScroll(pageRef.current, 0)
+      return
+    }
+    const view = viewsRef.current.get(categoryKey(sourceId, value))
+    const top = view && view.items.length > 0 ? view.scrollTop : 0
+    setDiscoverScroll(pageRef.current, top)
+  }, [sourceId, mapSourceId, value])
+
+  function selectSource(next: string) {
+    setSourceId(next)
+    const known = mapsRef.current.get(next)
+    if (known) {
+      applyMap(next, known)
+      return
+    }
+    rememberLeaving()
+    setBusy(true)
+    setError(null)
+    setMapSourceId('')
+    setGroups([])
+    setValue('')
+    setItems(null)
+    setPage(1)
+    setHasMore(false)
+  }
 
   const options = groups.flatMap(group => group.pairs.map(pair => ({
     label: groups.length > 1 ? `${group.name} / ${pair.name}` : pair.name,
@@ -155,7 +309,7 @@ export function DiscoverPage({ kind, shell, from }: { kind: MediaKind, shell: Sh
   }
 
   return (
-    <section className="tdm-page">
+    <section ref={pageRef} className="tdm-page">
       <div className="tdm-tabs-stack">
         <ScrollTabs
           id="tdm-discover-source"
@@ -163,7 +317,7 @@ export function DiscoverPage({ kind, shell, from }: { kind: MediaKind, shell: Sh
           value={sourceId}
           level="primary"
           disabled={busy && items === null}
-          onChange={setSourceId}
+          onChange={selectSource}
           options={sources.map(source => ({ value: source.id, label: source.name }))}
         />
         {options.length > 0 ? (
@@ -173,7 +327,7 @@ export function DiscoverPage({ kind, shell, from }: { kind: MediaKind, shell: Sh
             value={value}
             level="secondary"
             disabled={busy && items === null}
-            onChange={next => { setValue(next); setPage(1) }}
+            onChange={next => { if (sourceId) applyCategory(sourceId, next) }}
             options={options}
           />
         ) : null}

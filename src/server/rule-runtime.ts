@@ -30,8 +30,9 @@ let prepared = false
  * a fatal load failure. Catch those rejections on the promise, and only raise
  * that 6s instance to 10s.
  *
- * any-reader imports axios's ESM build. require('axios') is a separate CJS
- * bundle, so the timeout patch has to land on the ESM prototype as well.
+ * The bundled core imports axios from this plugin. require('axios') is a
+ * separate CJS bundle, so the timeout patch has to land on the ESM prototype
+ * as well. Resolve it from this file, which is the plugin entry after build.
  */
 export function prepareRuleRuntime() {
   if (prepared) return
@@ -115,23 +116,23 @@ type HttpFn = {
 }
 
 function relaxAnyReaderTimeout() {
-  let requireFromCore: NodeRequire
+  let requireHere: NodeRequire
   try {
-    requireFromCore = createRequire(createRequire(import.meta.url).resolve('@any-reader/core'))
+    requireHere = createRequire(import.meta.url)
   } catch {
     return
   }
   const copies: unknown[] = []
   try {
-    const pkgPath = requireFromCore.resolve('axios/package.json')
-    const loaded = requireFromCore(join(dirname(pkgPath), 'index.js')) as { default?: unknown }
+    const pkgPath = requireHere.resolve('axios/package.json')
+    const loaded = requireHere(join(dirname(pkgPath), 'index.js')) as { default?: unknown }
     copies.push(loaded)
     if (loaded?.default) copies.push(loaded.default)
   } catch {
     // Older Node cannot require the ESM entry. The CJS copy below is the fallback.
   }
   try {
-    copies.push(requireFromCore('axios'))
+    copies.push(requireHere('axios'))
   } catch {
     // axios is optional at patch time; a missing module just leaves the 6s default.
   }

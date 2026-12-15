@@ -1,6 +1,6 @@
 {
   "name": "taichi-dsh-media",
-  "version": "0.1.1",
+  "version": "0.1.3",
   "description": "多阅：基于 any-reader/eso规则 的多媒体阅读器。",
   "license": "MIT",
   "type": "module",
@@ -33,8 +33,8 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1 || ^4.0.6-alpha.1 || ^4.1.0",
-    "@deepseek-ai/dsh-client-connection": "^0.1.5-rc.2 || ^0.1.7-rc.1 || ^0.1.7-rc.2 || ^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-alpha.2 || ^0.2.2-rc.1 || ^0.2.2-rc.5",
     "@deepseek-ai/dsh-client-ui-primitives": "^0.2.2-rc.1 || ^0.2.2-rc.5",
+    "@deepseek-ai/dsh-host-webserver": "0.2.2-rc.5",
     "@deepseek-ai/dsh-skill": "^0.1.5-rc.1 || ^0.1.6-alpha.2 || ^0.1.7-rc.1 || ^0.1.7-rc.2 || ^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-alpha.2 || ^0.2.2-rc.1 || ^0.2.2-rc.5",
     "@deepseek-ai/dsh-tools": "^0.1.5-rc.1 || ^0.1.6-alpha.2 || ^0.1.7-rc.1 || ^0.1.7-rc.2 || ^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-alpha.2 || ^0.2.2-rc.1 || ^0.2.2-rc.5",
     "@deepseek-ai/schemastery": "^3.18.2 || ^3.18.6-alpha.1 || ^3.19.0",
@@ -42,6 +42,9 @@
     "react-dom": "^18.2.0"
   },
   "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-host-webserver": {
+      "optional": true
+    },
     "@deepseek-ai/dsh-skill": {
       "optional": true
     },
@@ -51,7 +54,7 @@
   },
   "scripts": {
     "build": "pnpm --filter @any-reader/core build && node scripts/build.mjs",
-    "test": "node scripts/check-import.mjs && node scripts/check-app.mjs && node scripts/check-agent.mjs && node scripts/check-rule-runtime.mjs",
+    "test": "node scripts/check-import.mjs && node scripts/check-app.mjs && node scripts/check-agent.mjs && node scripts/check-rule-runtime.mjs && node scripts/check-lifecycle.mjs",
     "pack:check": "pnpm build && pnpm pack"
   },
   "devDependencies": {
@@ -64,11 +67,20 @@
     "node": ">=20"
   },
   "dependencies": {
-    "@any-reader/core": "workspace:*",
     "@any-reader/rule-utils": "1.11.12",
+    "@xmldom/xmldom": "^0.9.3",
     "artplayer": "^5.4.0",
+    "axios": "^1.7.7",
+    "chardet": "^2.0.0",
+    "cheerio": "1.0.0",
+    "content-type": "^1.0.5",
+    "crypto-js": "^4.2.0",
     "hls.js": "^1.7.5",
+    "iconv-lite": "^0.6.3",
+    "jsonpath-plus": "^9.0.0",
+    "lodash-es": "^4.17.21",
     "react-activation": "^0.13.4",
-    "react-router-dom": "^6.30.6"
+    "react-router-dom": "^6.30.6",
+    "xpath.js": "^1.1.0"
   }
 }

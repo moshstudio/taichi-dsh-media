@@ -55,10 +55,13 @@ export function CatalogPage({
     () => readCatalogSnapshot(work.sourceId, work.url),
     [work.sourceId, work.url]
   )
-  const restoredThrough = React.useRef(snapshot?.chapters ? snapshot.page : 0)
-  const [chapters, setChapters] = React.useState<Chapter[] | null>(() => snapshot?.chapters ?? null)
-  const [page, setPage] = React.useState(() => snapshot?.page ?? 1)
-  const [hasMore, setHasMore] = React.useState(() => snapshot?.hasMore ?? false)
+  // An empty list is not a finished catalog. A failed load is stored as [], and
+  // the next visit must request it again instead of treating that as success.
+  const cachedChapters = snapshot?.chapters?.length ? snapshot.chapters : null
+  const restoredThrough = React.useRef(cachedChapters && snapshot ? snapshot.page : 0)
+  const [chapters, setChapters] = React.useState<Chapter[] | null>(() => cachedChapters)
+  const [page, setPage] = React.useState(() => cachedChapters && snapshot ? snapshot.page : 1)
+  const [hasMore, setHasMore] = React.useState(() => cachedChapters && snapshot ? snapshot.hasMore : false)
   const [error, setError] = React.useState<string | null>(null)
   const { favorite, error: favoriteError, toggleFavorite } = useWorkFavorite(work)
   const [loadingMore, setLoadingMore] = React.useState(false)
@@ -73,9 +76,9 @@ export function CatalogPage({
   const pageRef = React.useRef<HTMLElement>(null)
   const scrollTopRef = React.useRef(snapshot?.scrollTop ?? 0)
   const stateRef = React.useRef({
-    chapters: snapshot?.chapters ?? null as Chapter[] | null,
-    page: snapshot?.page ?? 1,
-    hasMore: snapshot?.hasMore ?? false,
+    chapters: cachedChapters,
+    page: cachedChapters && snapshot ? snapshot.page : 1,
+    hasMore: cachedChapters && snapshot ? snapshot.hasMore : false,
     order: (snapshot?.order ?? 'asc') as 'asc' | 'desc',
     query: snapshot?.query ?? '',
     synopsisOpen: snapshot?.synopsisOpen ?? false,
@@ -84,7 +87,7 @@ export function CatalogPage({
   const [jumpToken, setJumpToken] = React.useState(0)
   const [roadPick, setRoadPick] = React.useState('')
   const [showTop, setShowTop] = React.useState(false)
-  const [scrollReady, setScrollReady] = React.useState(() => Boolean(snapshot?.chapters))
+  const [scrollReady, setScrollReady] = React.useState(() => Boolean(cachedChapters))
   const loadGen = React.useRef(0)
 
   stateRef.current = {
@@ -99,10 +102,11 @@ export function CatalogPage({
 
   const persist = React.useCallback(() => {
     const current = stateRef.current
+    const storedChapters = current.chapters?.length ? current.chapters : null
     writeCatalogSnapshot(work.sourceId, work.url, {
-      chapters: current.chapters,
-      page: current.page,
-      hasMore: current.hasMore,
+      chapters: storedChapters,
+      page: storedChapters ? current.page : 1,
+      hasMore: storedChapters ? current.hasMore : false,
       order: current.order,
       query: current.query,
       synopsisOpen: current.synopsisOpen,
@@ -121,7 +125,7 @@ export function CatalogPage({
   const loadChapters = React.useCallback((nextPage: number) => {
     const generation = ++loadGen.current
     setError(null)
-    if (nextPage === 1 && !stateRef.current.chapters) setChapters(null)
+    if (nextPage === 1 && !(stateRef.current.chapters?.length)) setChapters(null)
     if (nextPage > 1) setLoadingMore(true)
     api<{ chapters: Chapter[], hasMore?: boolean }>('/chapters', {
       method: 'POST',
@@ -166,7 +170,7 @@ export function CatalogPage({
   React.useEffect(() => {
     if (sawCatalog.current) return
     sawCatalog.current = true
-    if (snapshot?.chapters) reloadCatalog()
+    if (snapshot?.chapters?.length) reloadCatalog()
   }, [reloadCatalog, snapshot])
 
   useActivate(() => { reloadCatalog() })
