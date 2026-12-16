@@ -1,10 +1,12 @@
-import { testSources, type SourceTestResult } from './catalog.ts'
+import { verifyRuleChain, type SourceTestResult } from './catalog.ts'
+import { readSettings } from './settings.ts'
 import {
   ImportError,
-  importSources,
+  commitPrepared,
   isMediaKind,
   listSources,
   readStoredRule,
+  stageImport,
   type ImportOutcome,
   type MediaKind,
   type SourceSummary
@@ -116,7 +118,7 @@ export function registerMediaAgentTools(ctx: ToolsHost, root: string): () => voi
   const disposeImport = ctx.tools.register({
     name: 'taichi_media_import_sources',
     description:
-      '把书籍、漫画、影视或音频的亦搜规则写入多阅，保存后自动测源并返回明细。text 是规则 JSON、数组、eso:// 或规则文件地址；网站首页要先写成规则再传入。规则须写全三层：搜索或发现的结果是作品详情地址，chapterList 列出该作品的章节，contentItems 取出正文、图片地址、播放地址或音频地址。测源 ok 只说明列表有标题，不代表详情可用。修复已有源时，text 里必须保留 taichi_media_get_source 返回的原 id。',
+      '把书籍、漫画、影视或音频的亦搜规则写入多阅。写入前会整链测试，五步全部成功才创建或覆盖，否则拒绝：能搜索到作品、有分类、分类中有内容、详情有章节（影视是剧集，书籍是章，漫画是话，音频是曲目）、章节能取出正文、图片地址、播放地址或音频地址。text 是规则 JSON、数组、eso:// 或规则文件地址；网站首页要先写成规则再传入。keyword 要用这个站上能搜到的词。修复已有源时，text 里必须保留 taichi_media_get_source 返回的原 id；测试失败不会覆盖原规则。',
     parameters: {
       type: 'object',
       properties: {
@@ -218,7 +220,7 @@ export async function runMediaGetSourceTool(root: string, args: {
   }
 }
 
-/** Shared import → optional auto-test path used by the tool and unit checks. */
+/** Plan, require the full interface chain, and write only the rules that pass. */
 export async function runMediaImportTool(root: string, args: {
   text: string
   kind?: string
@@ -226,25 +228,66 @@ export async function runMediaImportTool(root: string, args: {
   keyword?: string
 }): Promise<MediaImportToolResult> {
   const kind = normalizeKind(args.kind)
-  const outcome = await importSources(root, args.text, {
+  const staged = await stageImport(root, args.text, {
     kind,
     confirmed: args.confirmed === true
   })
-  const { ready: _ready, ...publicImport } = outcome
-  if (outcome.needsKind || outcome.needsConfirm || outcome.saved.length === 0) {
-    return buildMediaImportToolResult(outcome, null)
+  if (staged.needsKind || staged.needsConfirm || staged.ready.length === 0) {
+    return buildMediaImportToolResult(staged, null)
   }
 
-  try {
-    const tested = await testSources(root, {
-      ids: outcome.saved.map(source => source.id),
-      keyword: typeof args.keyword === 'string' ? args.keyword : undefined
+  const settings = await readSettings(root)
+  const keyword = typeof args.keyword === 'string' && args.keyword.trim()
+    ? args.keyword.trim().slice(0, 40)
+    : settings.testKeyword
+  const tests: SourceTestResult[] = []
+  const accepted: typeof staged.ready = []
+  const chainRejected: ImportOutcome['rejected'] = []
+  for (const prepared of staged.ready) {
+    const result = await verifyRuleChain({
+      id: prepared.id,
+      name: prepared.rule.name || '未命名源',
+      kind: prepared.kind,
+      host: prepared.rule.host || '',
+      browserRequired: prepared.browserRequired,
+      rule: prepared.rule as unknown as Record<string, unknown>,
+      keyword
     })
-    return buildMediaImportToolResult(outcome, tested.results)
-  } catch (error) {
-    const message = error instanceof Error && error.message ? error.message : '自动测源失败。'
-    return buildMediaImportToolResult(outcome, null, message)
+    tests.push(result)
+    if (result.status === 'ok') {
+      accepted.push(prepared)
+      continue
+    }
+    chainRejected.push({
+      name: result.name,
+      reason: result.message || '整链测试未通过。',
+      code: 'CHAIN_FAILED'
+    })
   }
+
+  const failedKeys = new Set(chainRejected.map(item => item.name))
+  const preview = staged.preview.map(item => (
+    failedKeys.has(item.name) ? { ...item, willAdd: false } : item
+  ))
+  const committed = accepted.length > 0
+    ? await commitPrepared(root, accepted)
+    : {
+      needsConfirm: false as const,
+      needsKind: false as const,
+      rejected: [],
+      preview,
+      ready: [],
+      saved: [],
+      updated: 0,
+      sources: staged.sources
+    }
+  return buildMediaImportToolResult({
+    ...committed,
+    needsConfirm: false,
+    needsKind: false,
+    rejected: [...staged.rejected, ...chainRejected],
+    preview
+  }, tests)
 }
 
 /** Pure helper for tests: strip ready and build the agent-facing payload. */
@@ -254,7 +297,7 @@ export function buildMediaImportToolResult(
   testError?: string
 ): MediaImportToolResult {
   const { ready: _ready, ...publicImport } = outcome
-  if (outcome.needsKind || outcome.needsConfirm || outcome.saved.length === 0) {
+  if (outcome.needsKind || outcome.needsConfirm) {
     return {
       import: publicImport,
       tested: false,
@@ -267,7 +310,15 @@ export function buildMediaImportToolResult(
       import: publicImport,
       tested: true,
       tests,
-      summary: summarizeTests(publicImport, tests)
+      summary: summarizeChain(publicImport, tests)
+    }
+  }
+  if (outcome.saved.length === 0) {
+    return {
+      import: publicImport,
+      tested: false,
+      tests: [],
+      summary: summarizeGate(publicImport)
     }
   }
   return {
@@ -310,21 +361,21 @@ function summarizeGate(outcome: MediaImportPublic) {
   return '未保存任何源。请检查 text 是否为有效的亦搜规则 JSON（内容站主页 URL 不能直接作为 text）。'
 }
 
-function summarizeTests(outcome: MediaImportPublic, tests: SourceTestResult[]) {
-  const ok = tests.filter(item => item.status === 'ok').length
-  const fail = tests.filter(item => item.status === 'fail').length
-  const skip = tests.filter(item => item.status === 'skip').length
-  const lines = [
-    `已导入 ${outcome.saved.length} 个源（更新 ${outcome.updated}），自动测源：ok=${ok} fail=${fail} skip=${skip}。`
-  ]
-  for (const item of tests.filter(entry => entry.status === 'fail')) {
-    lines.push(`- fail ${item.id} [${item.stage || 'unknown'}] ${item.message || '无详情'}`)
+function summarizeChain(outcome: MediaImportPublic, tests: SourceTestResult[]) {
+  const failed = tests.filter(item => item.status !== 'ok')
+  const lines: string[] = []
+  if (outcome.saved.length === 0) {
+    lines.push('未写入：整链测试未通过。失败的源没有创建，已有源不会被覆盖。')
+  } else if (failed.length > 0) {
+    lines.push(`已写入 ${outcome.saved.length} 个源（更新 ${outcome.updated}）。另有 ${failed.length} 条未通过，没有写入。`)
+  } else {
+    lines.push(`已写入 ${outcome.saved.length} 个源（更新 ${outcome.updated}）。整链测试通过。`)
   }
-  for (const item of tests.filter(entry => entry.status === 'skip')) {
-    lines.push(`- skip ${item.id} [${item.stage || 'unknown'}] ${item.message || '无详情'}`)
+  for (const item of failed) {
+    lines.push(`- ${item.name} [${item.stage || 'unknown'}] ${item.message || '无详情'}`)
   }
-  if (fail > 0) {
-    lines.push('请根据 stage/message 改正规则 JSON 后再次调用本工具（相同 id，或相同 host+类型，会更新已有源）。')
+  if (failed.length > 0) {
+    lines.push('请按失败步骤改正规则后再导入。')
   }
   return lines.join('\n')
 }

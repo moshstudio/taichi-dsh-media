@@ -76,7 +76,50 @@ export async function resolveImportText(text: string): Promise<string> {
   return body
 }
 
+/** Parse and match rules without writing. The agent tool verifies this plan before commit. */
+export async function stageImport(root: string, text: string, options: { kind?: MediaKind | null, confirmed?: boolean }): Promise<ImportOutcome> {
+  const { plan, ready, existing } = await planSources(root, text, options)
+  return { ...plan, ready, saved: [], updated: 0, sources: existing }
+}
+
+/** Write rules that already passed the full interface chain. */
+export async function commitPrepared(root: string, ready: PreparedRule[]): Promise<ImportOutcome> {
+  const existing = await listSources(root)
+  const unique = dedupeReady(ready)
+  if (unique.length === 0) {
+    return {
+      needsConfirm: false,
+      needsKind: false,
+      rejected: [],
+      preview: [],
+      ready: unique,
+      saved: [],
+      updated: 0,
+      sources: existing
+    }
+  }
+  const written = await writeReady(root, existing, unique)
+  return {
+    needsConfirm: false,
+    needsKind: false,
+    rejected: [],
+    preview: [],
+    ready: unique,
+    ...written
+  }
+}
+
 export async function importSources(root: string, text: string, options: { kind?: MediaKind | null, confirmed?: boolean }): Promise<ImportOutcome> {
+  const { plan, ready, existing } = await planSources(root, text, options)
+  // Hold the whole batch until every item has a kind and scripts are confirmed.
+  if (plan.needsConfirm || plan.needsKind || ready.length === 0) {
+    return { ...plan, ready, saved: [], updated: 0, sources: existing }
+  }
+  const written = await writeReady(root, existing, ready)
+  return { ...plan, ready, ...written }
+}
+
+async function planSources(root: string, text: string, options: { kind?: MediaKind | null, confirmed?: boolean }) {
   const existing = await listSources(root)
   const existingIds = new Set(existing.map(source => source.id))
   const plan = planImport(await resolveImportText(text), {
@@ -84,12 +127,11 @@ export async function importSources(root: string, text: string, options: { kind?
     existingIds,
     existingSources: existing.map(source => ({ id: source.id, host: source.host, kind: source.kind }))
   })
-  const ready = dedupeReady(plan.ready)
-  // Hold the whole batch until every item has a kind and scripts are confirmed.
-  if (plan.needsConfirm || plan.needsKind || ready.length === 0) {
-    return { ...plan, ready, saved: [], updated: 0, sources: existing }
-  }
+  return { plan, ready: dedupeReady(plan.ready), existing }
+}
 
+async function writeReady(root: string, existing: SourceSummary[], ready: PreparedRule[]) {
+  const existingIds = new Set(existing.map(source => source.id))
   const enabledById = new Map(existing.map(source => [source.id, source.enabled]))
   const saved: SourceSummary[] = []
   const writtenNew: string[] = []
@@ -111,7 +153,7 @@ export async function importSources(root: string, text: string, options: { kind?
     ]
     await saveSources(root, sources)
     const updated = saved.filter(source => existingIds.has(source.id)).length
-    return { ...plan, ready, saved, updated, sources }
+    return { saved, updated, sources }
   } catch (error) {
     for (const id of writtenNew) {
       await unlink(join(root, 'rules', `${id}.json`)).catch(() => {})

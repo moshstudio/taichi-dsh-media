@@ -100,10 +100,11 @@
 
 ## 怎么导入
 
-1. 按上面写成一整份规则 JSON。网站首页不能当作 `text`。
+1. 按上面写成一整份规则 JSON。网站首页不能当作 `text`。`keyword` 要换成这个站上真实存在、能搜出作品的词。
 2. 调用 `taichi_media_import_sources`。`text` 是整段规则 JSON（不是单独再传 id）。
-3. 工具返回 `import.saved`、`summary`、`tests`。测源失败时，改规则后**必须沿用** `import.saved[].id`（或 `tests[].id`）再导入，这样是更新同一条。忘了写 id 时，只要 `host` + 类型不变，也会更新已有源。
-4. `status: ok` 只说明搜索或发现抽出了带名称和地址的作品，**不检查章节和内容**。ok 之后仍以自检为准；自检没过就继续改，不要告诉用户已经可用。
+3. 工具在写入前跑完整链。以影视为例，五步都成功才创建或覆盖：能搜索到作品，有分类，分类中有内容，详情页有剧集，剧集能播放。书籍、漫画、音频走同一条链，只是最后两步分别是章节和正文、话和图片地址、曲目和音频地址。
+4. 任一步失败就不会写入。`import.saved` 里只有通过的源；失败原因在 `tests` 和 `import.rejected`。改正后再导入。新源沿用返回里的 id；还没创建出来时，保持 `host` 和类型不变即可对上同一条。已有源没通过测试时保持原规则，不会被覆盖。
+5. 只有 `status: ok` 才表示整链通过并且已经写入。失败时不要告诉用户源已经可用。
 
 ## 怎么修已有源
 
@@ -112,7 +113,7 @@
 1. 调用 `taichi_media_list_sources`。可用 `kind`（manga / novel / video / audio）和 `query`（名称或 host）缩小范围，从摘要里拿到 `id`。
 2. 调用 `taichi_media_get_source`。`id` 是上一步的编号。返回里的 `rule` 是完整亦搜规则。
 3. 在这份 `rule` 上改选择器或字段。三层自检仍然要过。
-4. 调用 `taichi_media_import_sources`。`text` 必须保留原来的 `id`，这样是更新同一条，不会新建。
+4. 调用 `taichi_media_import_sources`。`text` 必须保留原来的 `id`。整链通过才会覆盖；失败则原规则还在。
 
 新建网站源仍按「写完整三层再导入」。只有修已有源才走 list → get → 改 → import。
 
@@ -127,6 +128,8 @@
 
 `needsKind`：还没写入，补上类型再调。`needsConfirm`：规则含脚本，还没写入。`rejected`：这条没被接受，看 `reason`。
 
-`tested: true` 时每条有 `status`：ok、fail、skip。`stage` 为 search 或 discover 且失败，或命中数为 0，说明搜索、发现或列表字段还对不上。`skip` 且规则含 `@web:`，表示它依赖浏览器渲染，多阅会保存并默认停用。
+`tested: true` 时每条有 `status`：ok 或 fail。`stage` 是第一次失败的位置：search、discover、chapter、content。`message` 列出所有没通过的步骤。`fail` 表示这条没有写入。
 
-自检通过、测试也能对上之后，再告诉用户这四类里的这条源已经在多阅里。
+含 `@web:` 的规则无法在服务端跑这五步，工具会拒绝，不保存。
+
+整链通过并写入之后，再告诉用户这四类里的这条源已经在多阅里。

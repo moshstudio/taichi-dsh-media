@@ -47,7 +47,7 @@ export interface ChapterRow {
 
 export type SourceTestStatus = 'ok' | 'fail' | 'skip'
 
-export type SourceTestStage = 'open' | 'search' | 'discover' | 'none'
+export type SourceTestStage = 'open' | 'search' | 'discover' | 'chapter' | 'content' | 'none'
 
 export interface SourceTestResult {
   id: string
@@ -266,6 +266,170 @@ async function probeSource(root: string, source: SourceSummary, keyword: string)
     samples: searchSamples,
     ms: Date.now() - started
   }
+}
+
+/**
+ * Run search, categories, category items, detail chapters, and content
+ * against a rule that has not been saved. Creation may proceed only when
+ * every step returns real data.
+ */
+export async function verifyRuleChain(input: {
+  id: string
+  name: string
+  kind: MediaKind
+  host: string
+  browserRequired: boolean
+  rule: Record<string, unknown>
+  keyword: string
+}): Promise<SourceTestResult> {
+  const started = Date.now()
+  const base = { id: input.id, name: input.name, keyword: input.keyword }
+  if (input.browserRequired) {
+    return {
+      ...base,
+      status: 'fail',
+      stage: 'none',
+      message: '这条规则需要浏览器渲染，服务端无法验证搜索、分类、详情和播放，已拒绝。',
+      ms: Date.now() - started
+    }
+  }
+
+  let manager: RuleManager
+  let rule: Record<string, unknown>
+  try {
+    rule = alignDiscoverRule(input.rule)
+    manager = openRule(rule)
+  } catch (error) {
+    return {
+      ...base,
+      status: 'fail',
+      stage: 'open',
+      message: faultMessage(error),
+      ms: Date.now() - started
+    }
+  }
+
+  const problems: string[] = []
+  let failedStage: SourceTestStage | undefined
+  const note = (stage: SourceTestStage, message: string) => {
+    if (!failedStage) failedStage = stage
+    problems.push(message)
+  }
+
+  let searchHits = 0
+  let searchSamples: string[] = []
+  let workUrl = ''
+  const searchUrl = textOf(rule.searchUrl)
+  if (!searchUrl) {
+    note('search', '没有搜索入口。')
+  } else {
+    try {
+      const hits = namedHits(await withTimeout(manager.search(input.keyword, 1), TEST_TIMEOUT_MS))
+      searchHits = hits.length
+      searchSamples = sampleNames(hits)
+      workUrl = textOf(hits[0]?.url)
+      if (searchHits === 0) note('search', `搜索「${input.keyword}」没有结果。`)
+    } catch (error) {
+      note('search', `搜索失败：${faultMessage(error)}`)
+    }
+  }
+
+  let discoverHits = 0
+  const discoverUrl = textOf(rule.discoverUrl)
+  if (!discoverUrl) {
+    note('discover', '没有分类。')
+  } else {
+    try {
+      const value = firstDiscoverValue(await withTimeout(manager.discoverMap(), TEST_TIMEOUT_MS))
+      if (!value) {
+        note('discover', '没有分类。')
+      } else {
+        const hits = namedHits(await withTimeout(manager.discover(value, 1), TEST_TIMEOUT_MS))
+        discoverHits = hits.length
+        if (!workUrl) workUrl = textOf(hits[0]?.url)
+        if (discoverHits === 0) note('discover', '分类中没有内容。')
+      }
+    } catch (error) {
+      note('discover', `分类读取失败：${faultMessage(error)}`)
+    }
+  }
+
+  let chapterCount = 0
+  if (!workUrl) {
+    if (searchHits > 0 || discoverHits > 0) note('chapter', `详情页没有${chapterNoun(input.kind)}。`)
+  } else {
+    try {
+      const chapters = asList(await withTimeout(manager.getChapter(workUrl, 1), TEST_TIMEOUT_MS))
+        .map(item => textOf(item.url))
+        .filter(Boolean)
+      chapterCount = chapters.length
+      if (chapterCount === 0) {
+        note('chapter', `详情页没有${chapterNoun(input.kind)}。`)
+      } else {
+        try {
+          const content = await withTimeout(manager.getContent(chapters[0]), TEST_TIMEOUT_MS)
+          if (!contentReady(input.kind, content, input.host || textOf(rule.host))) {
+            note('content', contentGap(input.kind))
+          }
+        } catch (error) {
+          note('content', `内容读取失败：${faultMessage(error)}`)
+        }
+      }
+    } catch (error) {
+      note('chapter', `详情读取失败：${faultMessage(error)}`)
+    }
+  }
+
+  if (problems.length > 0) {
+    return {
+      ...base,
+      status: 'fail',
+      method: 'search',
+      stage: failedStage,
+      hits: searchHits,
+      samples: searchSamples,
+      message: problems.join('；'),
+      ms: Date.now() - started
+    }
+  }
+
+  return {
+    ...base,
+    status: 'ok',
+    method: 'search',
+    stage: 'content',
+    hits: searchHits,
+    samples: searchSamples,
+    message: `整链通过：搜索 ${searchHits} 条，分类 ${discoverHits} 条，${chapterNoun(input.kind)} ${chapterCount}，${contentNoun(input.kind)}可用。`,
+    ms: Date.now() - started
+  }
+}
+
+function chapterNoun(kind: MediaKind) {
+  if (kind === 'video') return '剧集'
+  if (kind === 'manga') return '话'
+  if (kind === 'audio') return '曲目'
+  return '章节'
+}
+
+function contentNoun(kind: MediaKind) {
+  if (kind === 'video') return '播放'
+  if (kind === 'manga') return '图片'
+  if (kind === 'audio') return '音频'
+  return '正文'
+}
+
+function contentGap(kind: MediaKind) {
+  if (kind === 'video') return '剧集不能播放：没有取出播放地址。'
+  if (kind === 'audio') return '曲目不能播放：没有取出音频地址。'
+  if (kind === 'manga') return '没有取出图片地址。'
+  return '没有取出正文。'
+}
+
+function contentReady(kind: MediaKind, list: unknown, host: string) {
+  const values = (Array.isArray(list) ? list : [list]).map(textOf).filter(Boolean)
+  if (kind === 'novel') return values.length > 0
+  return values.some(item => item.startsWith('data:') || /^https?:\/\//i.test(absoluteUrl(item, host)))
 }
 
 async function probeDiscoverList(manager: RuleManager): Promise<{ hits: number, samples: string[] }> {
