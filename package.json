@@ -1,6 +1,6 @@
 {
   "name": "taichi-dsh-media",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "多阅：基于 any-reader/eso规则 的多媒体阅读器。",
   "license": "MIT",
   "type": "module",
@@ -54,7 +54,7 @@
   },
   "scripts": {
     "build": "pnpm --filter @any-reader/core build && node scripts/build.mjs",
-    "test": "node scripts/check-import.mjs && node scripts/check-app.mjs && node scripts/check-agent.mjs && node scripts/check-rule-runtime.mjs && node scripts/check-lifecycle.mjs",
+    "test": "node scripts/check-import.mjs && node scripts/check-app.mjs && node scripts/check-agent.mjs && node scripts/check-rule-runtime.mjs && node scripts/check-lifecycle.mjs && node scripts/check-client-lifecycle.mjs",
     "pack:check": "pnpm build && pnpm pack"
   },
   "devDependencies": {

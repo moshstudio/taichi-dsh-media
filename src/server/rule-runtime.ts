@@ -44,6 +44,8 @@ export function prepareRuleRuntime() {
     host: 'https://example.com'
   } as Rule)
   const engine = (probe as unknown as { analyzerManager?: { JSEngine?: RuleEngine } }).analyzerManager?.JSEngine
+  // After HMR the plugin module is new (`prepared` is false) while the engine
+  // object may still carry the previous wrap. `__tdmPatched` keeps that wrap once.
   if (!engine || engine.__tdmPatched || typeof engine.init !== 'function' || typeof engine.setEnvironment !== 'function') return
   const nativeInit = engine.init
   const nativeSet = engine.setEnvironment

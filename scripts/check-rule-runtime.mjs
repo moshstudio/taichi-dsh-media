@@ -16,6 +16,12 @@ const manager = createRuleManager({
   host: 'http://127.0.0.1:9'
 })
 const engine = manager.analyzerManager.JSEngine
+const patchedInit = engine.init
+const patchedSet = engine.setEnvironment
+prepareRuleRuntime()
+assert.equal(engine.init, patchedInit)
+assert.equal(engine.setEnvironment, patchedSet)
+assert.equal(engine.__tdmPatched, true)
 const ignored = await engine.evaluate('http.get("http://127.0.0.1:1/"); "ok"')
 assert.equal(ignored, 'ok')
 await assert.rejects(

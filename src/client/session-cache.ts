@@ -107,3 +107,12 @@ export function writeMediaProgress(sourceId: string, workUrl: string, chapterUrl
     currentTime: Math.max(0, progress.currentTime)
   })
 }
+
+/** Drop in-memory catalogs, progress, and favorite listeners when the client plugin unloads. */
+export function clearSessionCache(): void {
+  catalogs.clear()
+  novelProgress.clear()
+  mangaProgress.clear()
+  mediaProgress.clear()
+  favoriteListeners.clear()
+}

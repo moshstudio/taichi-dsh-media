@@ -1,5 +1,6 @@
 import { Readable } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { join } from 'node:path'
 import Schema from '@deepseek-ai/schemastery'
 import { registerMediaAgentSkill } from '../src/server/agent-skill.ts'
 import { registerMediaAgentTools } from '../src/server/agent-tools.ts'
@@ -13,13 +14,22 @@ import { readSettings, writeSettings } from '../src/server/settings.ts'
 
 export const name = 'taichi-dsh-media'
 // Match oil-creator: do not hard-inject host seams; soft-inject each capability.
+// root is optional so the shipped patch can stay a plain insert for market hot-mount.
 export const Config = Schema.object({
-  root: Schema.string().required()
+  root: Schema.string()
 })
 
 const MAX_BODY = 8_000_000
+const PLUGIN_DATA_DIR = 'taichi-dsh-media'
 
-type MediaConfig = { root: string }
+type MediaConfig = { root?: string }
+
+function resolvePluginRoot(config: MediaConfig | undefined): string {
+  if (typeof config?.root === 'string' && config.root !== '') return config.root
+  const home = process.env.DSH_HOME
+  if (typeof home === 'string' && home !== '') return join(home, PLUGIN_DATA_DIR)
+  throw new TypeError('taichi-dsh-media: config.root or DSH_HOME is required')
+}
 
 type Dispose = () => void
 
@@ -116,7 +126,8 @@ async function writeFetchResponse(res: ServerResponse, response: Response) {
   })
 }
 
-export function apply(ctx: HostContext, config: MediaConfig) {
+export function apply(ctx: HostContext, config?: MediaConfig) {
+  const root = resolvePluginRoot(config)
   // Same soft-inject pattern as oil-oil/dsh-oil-creator host entry.
   // Effects live on the injected context, so disable (and a missing service) drops only that capability.
   ctx.inject(['skills'], scoped => {
@@ -136,7 +147,7 @@ export function apply(ctx: HostContext, config: MediaConfig) {
   ctx.inject(['tools'], scoped => {
     scoped.effect(() => {
       try {
-        const dispose = registerMediaAgentTools(scoped as Parameters<typeof registerMediaAgentTools>[0], config.root)
+        const dispose = registerMediaAgentTools(scoped as Parameters<typeof registerMediaAgentTools>[0], root)
         scoped.logger?.info?.('taichi-dsh-media: registered tools taichi_media_list_sources, taichi_media_get_source, taichi_media_import_sources')
         return explicitDisposer(dispose, 'tools taichi_media_list_sources, taichi_media_get_source, taichi_media_import_sources', scoped.logger)
       } catch (error) {
@@ -148,11 +159,11 @@ export function apply(ctx: HostContext, config: MediaConfig) {
     }, 'taichi-dsh-media: tools')
   })
   ctx.inject(['webServer'], scoped => {
-    registerMediaRoutes(scoped as WebContext, config)
+    registerMediaRoutes(scoped as WebContext, root)
   })
 }
 
-function registerMediaRoutes(ctx: WebContext, config: MediaConfig) {
+function registerMediaRoutes(ctx: WebContext, root: string) {
   // Set on dispose before route effects run: this effect is registered last, and Cordis disposes effects in reverse order.
   let disposed = false
   const finish = <T>(value: T): T | undefined => disposed ? undefined : value
@@ -182,7 +193,7 @@ function registerMediaRoutes(ctx: WebContext, config: MediaConfig) {
     requestBody: 'buffered',
     async fetch() {
       try {
-        return json({ sources: await listSources(config.root) })
+        return json({ sources: await listSources(root) })
       } catch (error) {
         return fail(error, '无法读取源列表。', 'LIST_FAILED')
       }
@@ -199,7 +210,7 @@ function registerMediaRoutes(ctx: WebContext, config: MediaConfig) {
         if (typeof body.text !== 'string') throw new ImportError('请提交要导入的规则文本。', 400, 'MISSING_TEXT')
         const kind = body.kind == null || body.kind === '' ? null : body.kind
         if (kind !== null && !isMediaKind(kind)) throw new ImportError('请在漫画、小说、影视、音频里选择类型。', 400, 'BAD_KIND')
-        const outcome = await importSources(config.root, body.text, {
+        const outcome = await importSources(root, body.text, {
           kind,
           confirmed: body.confirmed === true
         })
@@ -219,7 +230,7 @@ function registerMediaRoutes(ctx: WebContext, config: MediaConfig) {
       try {
         const body = await readJson(request)
         if (typeof body.id !== 'string') throw new ImportError('请指定要删除的源。', 400, 'MISSING_ID')
-        return json({ sources: await deleteSource(config.root, body.id) })
+        return json({ sources: await deleteSource(root, body.id) })
       } catch (error) {
         return fail(error, '无法删除规则。', 'DELETE_FAILED')
       }
@@ -236,7 +247,7 @@ function registerMediaRoutes(ctx: WebContext, config: MediaConfig) {
         if (typeof body.id !== 'string' || typeof body.enabled !== 'boolean') {
           throw new ImportError('请指定要启用或停用的源。', 400, 'BAD_ENABLED')
         }
-        return json({ sources: await setSourceEnabled(config.root, body.id, body.enabled) })
+        return json({ sources: await setSourceEnabled(root, body.id, body.enabled) })
       } catch (error) {
         return fail(error, '无法更新源的启用状态。', 'ENABLE_FAILED')
       }
@@ -251,7 +262,7 @@ function registerMediaRoutes(ctx: WebContext, config: MediaConfig) {
       try {
         const body = await readJson(request)
         if (typeof body.action !== 'string') throw new ImportError('请选择启用、停用或删除。', 400, 'BAD_ACTION')
-        return json({ sources: await batchSources(config.root, body.action, body.ids) })
+        return json({ sources: await batchSources(root, body.action, body.ids) })
       } catch (error) {
         return fail(error, '无法更新这些源。', 'BATCH_FAILED')
       }
@@ -266,7 +277,7 @@ function registerMediaRoutes(ctx: WebContext, config: MediaConfig) {
       try {
         const body = await readJson(request)
         if (typeof body.id !== 'string') throw new ImportError('请指定源。', 400, 'MISSING_ID')
-        return json(await readStoredRule(config.root, body.id))
+        return json(await readStoredRule(root, body.id))
       } catch (error) {
         return fail(error, '无法读取这条规则。', 'RULE_UNREADABLE')
       }
@@ -282,7 +293,7 @@ function registerMediaRoutes(ctx: WebContext, config: MediaConfig) {
         const body = await readJson(request)
         if (typeof body.id !== 'string') throw new ImportError('请指定源。', 400, 'MISSING_ID')
         if (!isMediaKind(body.kind)) throw new ImportError('请在漫画、小说、影视、音频里选择类型。', 400, 'BAD_KIND')
-        return json({ sources: await setSourceKind(config.root, body.id, body.kind) })
+        return json({ sources: await setSourceKind(root, body.id, body.kind) })
       } catch (error) {
         return fail(error, '无法更新规则类型。', 'KIND_FAILED')
       }
@@ -296,7 +307,7 @@ function registerMediaRoutes(ctx: WebContext, config: MediaConfig) {
     async fetch(request: BodyRequest) {
       try {
         const body = await readJson(request)
-        return json({ rules: await exportRules(config.root, body.ids) })
+        return json({ rules: await exportRules(root, body.ids) })
       } catch (error) {
         return fail(error, '无法导出规则。', 'EXPORT_FAILED')
       }
@@ -310,7 +321,7 @@ function registerMediaRoutes(ctx: WebContext, config: MediaConfig) {
     async fetch(request: BodyRequest) {
       try {
         const body = await readJson(request)
-        return json({ sources: await reorderSources(config.root, body.ids) })
+        return json({ sources: await reorderSources(root, body.ids) })
       } catch (error) {
         return fail(error, '无法调整源顺序。', 'ORDER_FAILED')
       }
@@ -324,7 +335,7 @@ function registerMediaRoutes(ctx: WebContext, config: MediaConfig) {
     async fetch(request: BodyRequest) {
       try {
         const body = await readJson(request)
-        return json(await testSources(config.root, body))
+        return json(await testSources(root, body))
       } catch (error) {
         return fail(error, '无法测试这些源。', 'TEST_FAILED')
       }
@@ -338,7 +349,7 @@ function registerMediaRoutes(ctx: WebContext, config: MediaConfig) {
     async fetch(request: BodyRequest) {
       try {
         const body = await readJson(request)
-        return json(await searchCatalog(config.root, body))
+        return json(await searchCatalog(root, body))
       } catch (error) {
         return fail(error, '搜索失败。')
       }
@@ -352,7 +363,7 @@ function registerMediaRoutes(ctx: WebContext, config: MediaConfig) {
     async fetch(request: BodyRequest) {
       try {
         const body = await readJson(request)
-        return json(await loadDiscoverMap(config.root, body.sourceId))
+        return json(await loadDiscoverMap(root, body.sourceId))
       } catch (error) {
         return fail(error, '无法读取发现分类。')
       }
@@ -366,7 +377,7 @@ function registerMediaRoutes(ctx: WebContext, config: MediaConfig) {
     async fetch(request: BodyRequest) {
       try {
         const body = await readJson(request)
-        return json(await loadDiscover(config.root, body.sourceId, body.value, body.page))
+        return json(await loadDiscover(root, body.sourceId, body.value, body.page))
       } catch (error) {
         return fail(error, '无法读取发现列表。')
       }
@@ -380,7 +391,7 @@ function registerMediaRoutes(ctx: WebContext, config: MediaConfig) {
     async fetch(request: BodyRequest) {
       try {
         const body = await readJson(request)
-        return json(await loadChapters(config.root, body.sourceId, body.url, body.page))
+        return json(await loadChapters(root, body.sourceId, body.url, body.page))
       } catch (error) {
         return fail(error, '无法读取目录。')
       }
@@ -394,7 +405,7 @@ function registerMediaRoutes(ctx: WebContext, config: MediaConfig) {
     async fetch(request: BodyRequest) {
       try {
         const body = await readJson(request)
-        return json(await loadContent(config.root, body.sourceId, body.url))
+        return json(await loadContent(root, body.sourceId, body.url))
       } catch (error) {
         return fail(error, '无法读取内容。')
       }
@@ -407,14 +418,14 @@ function registerMediaRoutes(ctx: WebContext, config: MediaConfig) {
     requestBody: 'buffered',
     async fetch(request: BodyRequest) {
       try {
-        if (request.method === 'GET') return json(await readLibrary(config.root))
+        if (request.method === 'GET') return json(await readLibrary(root))
         const body = await readJson(request)
         const payload = body.action === 'clear-history'
           ? null
           : body.action === 'unfavorite' || body.action === 'remove-history'
             ? body
             : body.entry
-        return json(await updateLibrary(config.root, body.action, payload))
+        return json(await updateLibrary(root, body.action, payload))
       } catch (error) {
         return fail(error, request.method === 'GET' ? '无法读取书架。' : '无法更新书架。')
       }
@@ -429,7 +440,7 @@ function registerMediaRoutes(ctx: WebContext, config: MediaConfig) {
       try {
         const current = requestUrl(request)
         const media = await proxyMedia(
-          config.root,
+          root,
           current.searchParams.get('sourceId') || '',
           current.searchParams.get('url') || '',
           request.headers.get('range')
@@ -448,10 +459,10 @@ function registerMediaRoutes(ctx: WebContext, config: MediaConfig) {
     async fetch(request: BodyRequest) {
       try {
         if (request.method === 'GET') {
-          return json({ settings: await readSettings(config.root), dataDir: config.root })
+          return json({ settings: await readSettings(root), dataDir: root })
         }
         const body = await readJson(request)
-        return json({ settings: await writeSettings(config.root, body), dataDir: config.root })
+        return json({ settings: await writeSettings(root, body), dataDir: root })
       } catch (error) {
         return fail(error, request.method === 'GET' ? '无法读取设置。' : '无法保存设置。')
       }

@@ -1,5 +1,6 @@
 // dsh/index.ts
 import { Readable } from "node:stream";
+import { join as join5 } from "node:path";
 import Schema from "@deepseek-ai/schemastery";
 
 // src/server/taichi-media.SKILL.md
@@ -2748,9 +2749,16 @@ function summarizeChain(outcome, tests) {
 // dsh/index.ts
 var name = "taichi-dsh-media";
 var Config = Schema.object({
-  root: Schema.string().required()
+  root: Schema.string()
 });
 var MAX_BODY = 8e6;
+var PLUGIN_DATA_DIR = "taichi-dsh-media";
+function resolvePluginRoot(config) {
+  if (typeof config?.root === "string" && config.root !== "") return config.root;
+  const home = process.env.DSH_HOME;
+  if (typeof home === "string" && home !== "") return join5(home, PLUGIN_DATA_DIR);
+  throw new TypeError("taichi-dsh-media: config.root or DSH_HOME is required");
+}
 function explicitDisposer(dispose, label, logger) {
   if (typeof dispose === "function") return dispose;
   logger?.warn?.("taichi-dsh-media: %s did not return a disposer", label);
@@ -2817,6 +2825,7 @@ async function writeFetchResponse(res, response) {
   });
 }
 function apply(ctx, config) {
+  const root = resolvePluginRoot(config);
   ctx.inject(["skills"], (scoped) => {
     scoped.effect(() => {
       try {
@@ -2834,7 +2843,7 @@ function apply(ctx, config) {
   ctx.inject(["tools"], (scoped) => {
     scoped.effect(() => {
       try {
-        const dispose = registerMediaAgentTools(scoped, config.root);
+        const dispose = registerMediaAgentTools(scoped, root);
         scoped.logger?.info?.("taichi-dsh-media: registered tools taichi_media_list_sources, taichi_media_get_source, taichi_media_import_sources");
         return explicitDisposer(dispose, "tools taichi_media_list_sources, taichi_media_get_source, taichi_media_import_sources", scoped.logger);
       } catch (error) {
@@ -2846,10 +2855,10 @@ function apply(ctx, config) {
     }, "taichi-dsh-media: tools");
   });
   ctx.inject(["webServer"], (scoped) => {
-    registerMediaRoutes(scoped, config);
+    registerMediaRoutes(scoped, root);
   });
 }
-function registerMediaRoutes(ctx, config) {
+function registerMediaRoutes(ctx, root) {
   let disposed = false;
   const finish = (value) => disposed ? void 0 : value;
   function json(body, status = 200) {
@@ -2869,7 +2878,7 @@ function registerMediaRoutes(ctx, config) {
     requestBody: "buffered",
     async fetch() {
       try {
-        return json({ sources: await listSources(config.root) });
+        return json({ sources: await listSources(root) });
       } catch (error) {
         return fail(error, "\u65E0\u6CD5\u8BFB\u53D6\u6E90\u5217\u8868\u3002", "LIST_FAILED");
       }
@@ -2885,7 +2894,7 @@ function registerMediaRoutes(ctx, config) {
         if (typeof body.text !== "string") throw new ImportError("\u8BF7\u63D0\u4EA4\u8981\u5BFC\u5165\u7684\u89C4\u5219\u6587\u672C\u3002", 400, "MISSING_TEXT");
         const kind = body.kind == null || body.kind === "" ? null : body.kind;
         if (kind !== null && !isMediaKind(kind)) throw new ImportError("\u8BF7\u5728\u6F2B\u753B\u3001\u5C0F\u8BF4\u3001\u5F71\u89C6\u3001\u97F3\u9891\u91CC\u9009\u62E9\u7C7B\u578B\u3002", 400, "BAD_KIND");
-        const outcome = await importSources(config.root, body.text, {
+        const outcome = await importSources(root, body.text, {
           kind,
           confirmed: body.confirmed === true
         });
@@ -2904,7 +2913,7 @@ function registerMediaRoutes(ctx, config) {
       try {
         const body = await readJson(request);
         if (typeof body.id !== "string") throw new ImportError("\u8BF7\u6307\u5B9A\u8981\u5220\u9664\u7684\u6E90\u3002", 400, "MISSING_ID");
-        return json({ sources: await deleteSource(config.root, body.id) });
+        return json({ sources: await deleteSource(root, body.id) });
       } catch (error) {
         return fail(error, "\u65E0\u6CD5\u5220\u9664\u89C4\u5219\u3002", "DELETE_FAILED");
       }
@@ -2920,7 +2929,7 @@ function registerMediaRoutes(ctx, config) {
         if (typeof body.id !== "string" || typeof body.enabled !== "boolean") {
           throw new ImportError("\u8BF7\u6307\u5B9A\u8981\u542F\u7528\u6216\u505C\u7528\u7684\u6E90\u3002", 400, "BAD_ENABLED");
         }
-        return json({ sources: await setSourceEnabled(config.root, body.id, body.enabled) });
+        return json({ sources: await setSourceEnabled(root, body.id, body.enabled) });
       } catch (error) {
         return fail(error, "\u65E0\u6CD5\u66F4\u65B0\u6E90\u7684\u542F\u7528\u72B6\u6001\u3002", "ENABLE_FAILED");
       }
@@ -2934,7 +2943,7 @@ function registerMediaRoutes(ctx, config) {
       try {
         const body = await readJson(request);
         if (typeof body.action !== "string") throw new ImportError("\u8BF7\u9009\u62E9\u542F\u7528\u3001\u505C\u7528\u6216\u5220\u9664\u3002", 400, "BAD_ACTION");
-        return json({ sources: await batchSources(config.root, body.action, body.ids) });
+        return json({ sources: await batchSources(root, body.action, body.ids) });
       } catch (error) {
         return fail(error, "\u65E0\u6CD5\u66F4\u65B0\u8FD9\u4E9B\u6E90\u3002", "BATCH_FAILED");
       }
@@ -2948,7 +2957,7 @@ function registerMediaRoutes(ctx, config) {
       try {
         const body = await readJson(request);
         if (typeof body.id !== "string") throw new ImportError("\u8BF7\u6307\u5B9A\u6E90\u3002", 400, "MISSING_ID");
-        return json(await readStoredRule(config.root, body.id));
+        return json(await readStoredRule(root, body.id));
       } catch (error) {
         return fail(error, "\u65E0\u6CD5\u8BFB\u53D6\u8FD9\u6761\u89C4\u5219\u3002", "RULE_UNREADABLE");
       }
@@ -2963,7 +2972,7 @@ function registerMediaRoutes(ctx, config) {
         const body = await readJson(request);
         if (typeof body.id !== "string") throw new ImportError("\u8BF7\u6307\u5B9A\u6E90\u3002", 400, "MISSING_ID");
         if (!isMediaKind(body.kind)) throw new ImportError("\u8BF7\u5728\u6F2B\u753B\u3001\u5C0F\u8BF4\u3001\u5F71\u89C6\u3001\u97F3\u9891\u91CC\u9009\u62E9\u7C7B\u578B\u3002", 400, "BAD_KIND");
-        return json({ sources: await setSourceKind(config.root, body.id, body.kind) });
+        return json({ sources: await setSourceKind(root, body.id, body.kind) });
       } catch (error) {
         return fail(error, "\u65E0\u6CD5\u66F4\u65B0\u89C4\u5219\u7C7B\u578B\u3002", "KIND_FAILED");
       }
@@ -2976,7 +2985,7 @@ function registerMediaRoutes(ctx, config) {
     async fetch(request) {
       try {
         const body = await readJson(request);
-        return json({ rules: await exportRules(config.root, body.ids) });
+        return json({ rules: await exportRules(root, body.ids) });
       } catch (error) {
         return fail(error, "\u65E0\u6CD5\u5BFC\u51FA\u89C4\u5219\u3002", "EXPORT_FAILED");
       }
@@ -2989,7 +2998,7 @@ function registerMediaRoutes(ctx, config) {
     async fetch(request) {
       try {
         const body = await readJson(request);
-        return json({ sources: await reorderSources(config.root, body.ids) });
+        return json({ sources: await reorderSources(root, body.ids) });
       } catch (error) {
         return fail(error, "\u65E0\u6CD5\u8C03\u6574\u6E90\u987A\u5E8F\u3002", "ORDER_FAILED");
       }
@@ -3002,7 +3011,7 @@ function registerMediaRoutes(ctx, config) {
     async fetch(request) {
       try {
         const body = await readJson(request);
-        return json(await testSources(config.root, body));
+        return json(await testSources(root, body));
       } catch (error) {
         return fail(error, "\u65E0\u6CD5\u6D4B\u8BD5\u8FD9\u4E9B\u6E90\u3002", "TEST_FAILED");
       }
@@ -3015,7 +3024,7 @@ function registerMediaRoutes(ctx, config) {
     async fetch(request) {
       try {
         const body = await readJson(request);
-        return json(await searchCatalog(config.root, body));
+        return json(await searchCatalog(root, body));
       } catch (error) {
         return fail(error, "\u641C\u7D22\u5931\u8D25\u3002");
       }
@@ -3028,7 +3037,7 @@ function registerMediaRoutes(ctx, config) {
     async fetch(request) {
       try {
         const body = await readJson(request);
-        return json(await loadDiscoverMap(config.root, body.sourceId));
+        return json(await loadDiscoverMap(root, body.sourceId));
       } catch (error) {
         return fail(error, "\u65E0\u6CD5\u8BFB\u53D6\u53D1\u73B0\u5206\u7C7B\u3002");
       }
@@ -3041,7 +3050,7 @@ function registerMediaRoutes(ctx, config) {
     async fetch(request) {
       try {
         const body = await readJson(request);
-        return json(await loadDiscover(config.root, body.sourceId, body.value, body.page));
+        return json(await loadDiscover(root, body.sourceId, body.value, body.page));
       } catch (error) {
         return fail(error, "\u65E0\u6CD5\u8BFB\u53D6\u53D1\u73B0\u5217\u8868\u3002");
       }
@@ -3054,7 +3063,7 @@ function registerMediaRoutes(ctx, config) {
     async fetch(request) {
       try {
         const body = await readJson(request);
-        return json(await loadChapters(config.root, body.sourceId, body.url, body.page));
+        return json(await loadChapters(root, body.sourceId, body.url, body.page));
       } catch (error) {
         return fail(error, "\u65E0\u6CD5\u8BFB\u53D6\u76EE\u5F55\u3002");
       }
@@ -3067,7 +3076,7 @@ function registerMediaRoutes(ctx, config) {
     async fetch(request) {
       try {
         const body = await readJson(request);
-        return json(await loadContent(config.root, body.sourceId, body.url));
+        return json(await loadContent(root, body.sourceId, body.url));
       } catch (error) {
         return fail(error, "\u65E0\u6CD5\u8BFB\u53D6\u5185\u5BB9\u3002");
       }
@@ -3079,10 +3088,10 @@ function registerMediaRoutes(ctx, config) {
     requestBody: "buffered",
     async fetch(request) {
       try {
-        if (request.method === "GET") return json(await readLibrary(config.root));
+        if (request.method === "GET") return json(await readLibrary(root));
         const body = await readJson(request);
         const payload = body.action === "clear-history" ? null : body.action === "unfavorite" || body.action === "remove-history" ? body : body.entry;
-        return json(await updateLibrary(config.root, body.action, payload));
+        return json(await updateLibrary(root, body.action, payload));
       } catch (error) {
         return fail(error, request.method === "GET" ? "\u65E0\u6CD5\u8BFB\u53D6\u4E66\u67B6\u3002" : "\u65E0\u6CD5\u66F4\u65B0\u4E66\u67B6\u3002");
       }
@@ -3096,7 +3105,7 @@ function registerMediaRoutes(ctx, config) {
       try {
         const current = requestUrl(request);
         const media = await proxyMedia(
-          config.root,
+          root,
           current.searchParams.get("sourceId") || "",
           current.searchParams.get("url") || "",
           request.headers.get("range")
@@ -3114,10 +3123,10 @@ function registerMediaRoutes(ctx, config) {
     async fetch(request) {
       try {
         if (request.method === "GET") {
-          return json({ settings: await readSettings(config.root), dataDir: config.root });
+          return json({ settings: await readSettings(root), dataDir: root });
         }
         const body = await readJson(request);
-        return json({ settings: await writeSettings(config.root, body), dataDir: config.root });
+        return json({ settings: await writeSettings(root, body), dataDir: root });
       } catch (error) {
         return fail(error, request.method === "GET" ? "\u65E0\u6CD5\u8BFB\u53D6\u8BBE\u7F6E\u3002" : "\u65E0\u6CD5\u4FDD\u5B58\u8BBE\u7F6E\u3002");
       }

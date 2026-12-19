@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { apply } from '../dsh/index.js'
+
+const patchText = await readFile(join(fileURLToPath(new URL('..', import.meta.url)), 'cordis.patch.yml'), 'utf8')
+assert.equal(patchText.includes('config:'), false)
+assert.equal(patchText.includes('!!js'), false)
+assert.match(patchText, /id: taichi-dsh-media/)
+assert.match(patchText, /name: taichi-dsh-media/)
 
 function openPluginHost({ services = {}, warnings = [] } = {}) {
   const effects = []
@@ -139,3 +148,30 @@ assert.equal(stuck.includes('/api/taichi-dsh-media/sources'), true)
 const text = warnings.join('\n')
 assert.match(text, /did not return a disposer/)
 assert.match(text, /stayed registered after disable/)
+
+const previousHome = process.env.DSH_HOME
+const homeRoutes = new Map()
+const homeHost = openPluginHost({
+  services: {
+    webServer: {
+      register(route) {
+        homeRoutes.set(route.path, route)
+        return () => { homeRoutes.delete(route.path) }
+      }
+    }
+  }
+})
+try {
+  process.env.DSH_HOME = join('tmp-dsh-home')
+  apply(homeHost.ctx, {})
+  assert.equal(homeRoutes.has('/api/taichi-dsh-media/sources'), true)
+  homeHost.disable()
+  assert.equal(homeRoutes.size, 0)
+
+  delete process.env.DSH_HOME
+  const missing = openPluginHost({ services: { webServer: { register: () => () => {} } } })
+  assert.throws(() => apply(missing.ctx, {}), /config\.root or DSH_HOME is required/)
+} finally {
+  if (previousHome === undefined) delete process.env.DSH_HOME
+  else process.env.DSH_HOME = previousHome
+}

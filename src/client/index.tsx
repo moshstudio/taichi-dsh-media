@@ -9,6 +9,7 @@ import { LocaleProvider, useLocale } from './locale-context.tsx'
 import { en } from './locale/en.ts'
 import { zh } from './locale/zh.ts'
 import { ensureStyles } from './styles.ts'
+import { clearSessionCache } from './session-cache.ts'
 import { dedupeChapters } from './chapters.ts'
 import { useFillChapters } from './reader/use-fill-chapters.ts'
 import {
@@ -568,6 +569,10 @@ export function apply(ctx: PluginContext) {
 
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'taichi-dsh-media: dictionaries')
   ctx.effect(() => ensureStyles(), 'taichi-dsh-media: styles')
+  ctx.effect(() => () => {
+    clearSessionCache()
+    catalogResumeSerial = 0
+  }, 'taichi-dsh-media: session')
   ctx.effect(() => {
     const home = () => {
       controller.close()
